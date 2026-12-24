@@ -34,7 +34,7 @@ jobs:
 
   ios:
     if: ${{ !inputs.only || inputs.only == 'ios' }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: The newest Xcode here
