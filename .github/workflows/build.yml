@@ -114,7 +114,8 @@ jobs:
           mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname yfvp -srcfolder dmg -ov -format UDZO yfvp-macos.dmg
       - name: Smoke test
-        run: python3 tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --window --picture smoke-macos.png
+        timeout-minutes: 12
+        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --window --picture smoke-macos.png
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-macos, path: 'smoke-macos*', if-no-files-found: ignore }

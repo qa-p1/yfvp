@@ -34,7 +34,13 @@ def picture(path):
     else:
         command = ["import", "-window", "root", path]
     if shutil.which(command[0]):
-        subprocess.run(command, env=dict(os.environ, YFVP_PICTURE=os.path.abspath(path)), capture_output=True, timeout=60)
+        shot = subprocess.Popen(command, env=dict(os.environ, YFVP_PICTURE=os.path.abspath(path)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            shot.wait(60)
+        except subprocess.TimeoutExpired:  # a Mac may wait for ever for somebody to allow it; the pictures are only for people
+            shot.kill()
+            shutil.which = lambda _: None
+            print("No pictures here:", command[0], "does not answer.", flush=True)
 
 
 def main():
