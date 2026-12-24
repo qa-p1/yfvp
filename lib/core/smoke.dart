@@ -64,8 +64,7 @@ void smoke(App app) {
       await wait(2000);
       r['full'] = d.state;
       await show('full');
-      ctl.setFull(false);
-      await wait(2000);
+      // Straight from the whole screen, like somebody who presses the button there.
       await ctl.engine?.setSmall(true);
       await wait(1200);
       r['small'] = d.state;
@@ -76,6 +75,21 @@ void smoke(App app) {
       await wait(1200);
       r['again'] = d.state;
       await show('again');
+      ctl.setFull(true);
+      await wait(2000);
+      ctl.setFull(false);
+      // A slow Mac takes seconds for it.
+      for (var i = 0; i < 40 && d.state['full'] == true; i++) {
+        await wait(200);
+      }
+      await wait(1000);
+      r['after full'] = d.state;
+      await ctl.engine?.setSmall(true);
+      await wait(1200);
+      r['second small'] = d.state;
+      await ctl.engine?.setSmall(false);
+      await wait(1200);
+      r['after small'] = d.state;
     }
     await File('$out.new').writeAsString(jsonEncode(r));
     await File('$out.new').rename(out);

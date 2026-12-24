@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
-      mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-15 }
+      mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-latest }
       video: { description: 'on Windows: ids of real videos that yfvp should also play there', default: '' }
       # The draft of a release without a tag. GitHub sets the tag when the maker publishes it.
       release: { description: 'like v1.0.0, to make its draft from this commit', default: '' }
@@ -103,7 +103,7 @@ jobs:
 
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
-    runs-on: ${{ inputs.mac || 'macos-15' }} # Apple's chip, like the Macs of today
+    runs-on: ${{ inputs.mac || 'macos-latest' }} # Apple's chip, like the Macs of today
     steps:
       - uses: actions/checkout@v4
       - name: The newest Xcode here

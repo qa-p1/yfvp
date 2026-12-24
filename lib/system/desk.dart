@@ -22,7 +22,7 @@ class Desk extends Device {
   Future<void> Function()? beforeEnd;
 
   Window? _w;
-  Rect? _large, _tiny;
+  Rect? _large, _beforeFull, _tiny;
   bool _wasLargest = false, _placed = false, _moving = false;
   Timer? _keep;
 
@@ -74,7 +74,8 @@ class Desk extends Device {
       final s = Size(min(1320, room.width * 0.9), min(860, room.height * 0.9));
       r = Rect.fromCenter(center: room.center, width: s.width, height: s.height);
     }
-    if (r != null) await _put(w, r, () => !w.isFullScreen && !_moving);
+    // Known from the start: the way back from the small window needs it, also when nobody ever moved this one.
+    if (r != null) await _put(w, _large = r, () => !w.isFullScreen && !_moving);
     if (_wasLargest) w.maximize();
     // What the system does to a new window is not somebody moving it.
     Timer(const Duration(milliseconds: 800), () => _placed = true);
@@ -150,6 +151,7 @@ class Desk extends Device {
         _keep?.cancel();
         _keep = Timer(const Duration(milliseconds: 500), _remember);
       case WindowExitedFullScreenEvent():
+        _beforeFull = null; // the next time may begin with the system's own button
         onFullEnded?.call();
       default:
     }
@@ -196,7 +198,17 @@ class Desk extends Device {
   Future<void> setFull(bool on) async {
     final w = _w;
     if (w == null || w.isFullScreen == on || small.value) return;
+    if (on) {
+      _before(w);
+      _beforeFull = _large;
+    }
     w.isFullScreen = on;
+  }
+
+  /// Keeps the size that the window comes back to.
+  void _before(Window w) {
+    _wasLargest = w.isMaximized;
+    if (!_wasLargest) _large = w.bounds.toRect();
   }
 
   @override
@@ -210,15 +222,17 @@ class Desk extends Device {
     try {
       if (on) {
         if (w.isFullScreen) {
+          final before = _beforeFull;
           w.isFullScreen = false;
           // A Mac takes its time to come back from the whole screen.
-          for (var i = 0; i < 40 && w.isFullScreen; i++) {
+          for (var i = 0; i < 120 && w.isFullScreen; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 50));
           }
           await Future<void>.delayed(Duration(milliseconds: Platform.isMacOS ? 700 : 150));
+          // Not what it measured on the way.
+          _large = before ?? _large;
         } else {
-          _wasLargest = w.isMaximized;
-          if (!_wasLargest) _large = w.bounds.toRect();
+          _before(w);
         }
         if (w.isMaximized) w.unmaximize();
         small.value = true;

@@ -88,17 +88,20 @@ def main():
 
 def look(r):
     """What is wrong with the window, or None."""
-    w, full, small, again = (r[k] for k in ("window", "full", "small", "again"))
+    w, full, small = (r[k] for k in ("window", "full", "small"))
     if w["width"] > full["width"] or w["height"] > full["height"]:
         return "the window is larger than the screen"
     if not full["full"] or full["width"] * full["height"] <= w["width"] * w["height"]:
         return "it did not fill the whole screen"
-    if small["full"] or not small["top"] or small["width"] > 700 or abs(small["width"] / small["height"] - 16 / 9) > 0.1:
-        return "it did not become a small window above the others"
+    for x in (small, r["second small"]):
+        if x["full"] or not x["top"] or x["width"] > 700 or abs(x["width"] / x["height"] - 16 / 9) > 0.1:
+            return "it did not become a small window above the others"
     if r["smallAt"] == r["smallAtLater"]:
         return "the small window stood still"
-    if again["full"] or again["top"] or abs(again["width"] - w["width"]) > 12 or abs(again["height"] - w["height"]) > 12:
-        return "it did not come back as it was"
+    for when in ("again", "after full", "after small"):
+        x = r[when]
+        if x["full"] or x["top"] or any(abs(x[k] - w[k]) > 12 for k in ("x", "y", "width", "height")):
+            return f"it did not come back as it was ({when})"
     return None
 
 
@@ -118,7 +121,7 @@ def once(a):
         running = subprocess.Popen([*polite, os.path.abspath(a.app)], env=env, stdout=to, stderr=subprocess.STDOUT)
         try:
             end = time.monotonic() + a.seconds
-            inside = time.monotonic() + min(25, a.seconds / 2) if sys.platform == "darwin" and shutil.which("sample") else None
+            inside = time.monotonic() + min(45, a.seconds / 2) if sys.platform == "darwin" and shutil.which("sample") else None
             while not os.path.exists(out):
                 if running.poll() is not None:
                     why = f"yfvp ended by itself with {running.returncode}"
