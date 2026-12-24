@@ -78,7 +78,11 @@ class App {
   }
 
   static Future<App> start() async {
-    final data = await getApplicationSupportDirectory(), cache = await getApplicationCacheDirectory();
+    // Another folder for a yfvp that is only being tried.
+    final own = Platform.environment['YFVP_DIR'];
+    final data = own == null ? await getApplicationSupportDirectory() : Directory(own);
+    final cache = own == null ? await getApplicationCacheDirectory() : Directory(p.join(own, 'cache'));
+    if (Platform.isLinux || own != null) _keyFile = File(p.join(data.path, 'yfvp', 'key'));
     final app = App(data: Directory(p.join(data.path, 'yfvp')), cache: cache);
     try {
       await app.account.load();
@@ -120,10 +124,32 @@ class App {
   // Without the "this device only" part a backup would carry the key to another phone.
   static const _safe = FlutterSecureStorage(
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
+    // The newer keychain is only for apps that somebody paid Apple to sign.
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
-  static Future<String?> _readKey() => _safe.read(key: 'google');
-  static Future<void> _writeKey(String? v) =>
-      v == null ? _safe.delete(key: 'google') : _safe.write(key: 'google', value: v);
+
+  // Many Linux systems have no safe at all, and asking for one that isn't there ends the whole app. So there the key lies in a file
+  // that only its owner can read, the way ssh does it.
+  static File? _keyFile;
+  static Future<String?> _readKey() async {
+    if (_keyFile case final f?) return f.existsSync() ? f.readAsString() : null;
+    return _safe.read(key: 'google');
+  }
+
+  static Future<void> _writeKey(String? v) async {
+    if (_keyFile case final f?) {
+      if (v == null) {
+        if (f.existsSync()) await f.delete();
+        return;
+      }
+      await f.parent.create(recursive: true);
+      await f.writeAsString('');
+      await Process.run('chmod', ['600', f.path]);
+      await f.writeAsString(v, flush: true);
+      return;
+    }
+    return v == null ? _safe.delete(key: 'google') : _safe.write(key: 'google', value: v);
+  }
 
   Engine? _apple, _mpv;
   static final onApple = defaultTargetPlatform == TargetPlatform.iOS;

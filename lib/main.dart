@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'core/smoke.dart';
 import 'pages/start.dart';
 import 'ui/app.dart';
 import 'ui/brand.dart';
@@ -14,6 +15,7 @@ Future<void> main() async {
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final app = await App.start();
   runApp(Yfvp(app));
+  smoke(app.ctl);
 }
 
 class Yfvp extends StatelessWidget {

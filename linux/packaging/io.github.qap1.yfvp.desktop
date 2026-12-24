@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=yfvp
+Comment=Every video, none of the noise
+Exec=yfvp %U
+Icon=io.github.qap1.yfvp
+Categories=AudioVideo;Video;Player;
+Terminal=false
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/x-flv;video/mp2t;
+StartupWMClass=io.github.qap1.yfvp

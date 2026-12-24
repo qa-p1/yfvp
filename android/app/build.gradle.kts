@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "io.github.qap1.yfvp"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -14,12 +14,22 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        System.getenv("YFVP_KEYSTORE")?.takeIf { it.isNotEmpty() }?.let { path ->
+            create("own") {
+                storeFile = file(path)
+                storePassword = System.getenv("YFVP_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("YFVP_KEY_ALIAS")
+                keyPassword = System.getenv("YFVP_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "io.github.qap1.yfvp"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -31,9 +41,9 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // yfvp is given out as a file, not through a store. With YFVP_KEYSTORE set, the maker's own key signs it, so that
+            // updates install over it. Without it, this machine's debug key does.
+            signingConfig = signingConfigs.findByName("own") ?: signingConfigs.getByName("debug")
         }
     }
 }
@@ -46,4 +56,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.media:media:1.7.1")
 }

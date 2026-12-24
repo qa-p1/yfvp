@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
@@ -61,6 +62,7 @@ class MpvEngine extends Engine {
     await _set('volume-max', '200');
     await _set('audio-pitch-correction', 'yes');
     await _set('ytdl', 'no');
+    if (Platform.environment['YFVP_AUDIO_OUT'] case final ao?) await _set('ao', ao);
     await _p.open(
       Media(
         s.url,
