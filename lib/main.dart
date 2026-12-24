@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:yf_kit/yf_kit.dart';
 
 import 'pages/start.dart';
 import 'ui/app.dart';
@@ -28,13 +27,20 @@ class Yfvp extends StatelessWidget {
       builder: (context, _) => MaterialApp(
         title: 'yfvp',
         debugShowCheckedModeBanner: false,
-        theme: yfTheme(yfvp.light),
-        darkTheme: yfTheme(yfvp.dark),
+        theme: lookOf(yfvp.light),
+        darkTheme: lookOf(yfvp.dark),
         themeMode: switch (app.lib.settings.look) {
           'light' => ThemeMode.light,
           'dark' => ThemeMode.dark,
           _ => ThemeMode.system,
         },
+        // The clock and the battery are dark on light, and light on dark. Over a video on the whole screen they are hidden.
+        builder: (context, child) => AnnotatedRegion(
+          value: Theme.of(context).brightness == Brightness.dark
+              ? SystemUiOverlayStyle.light.copyWith(systemNavigationBarColor: Colors.transparent)
+              : SystemUiOverlayStyle.dark.copyWith(systemNavigationBarColor: Colors.transparent),
+          child: child!,
+        ),
         home: app.lib.settings.welcomed ? const Shell() : const StartPage(),
       ),
     ),

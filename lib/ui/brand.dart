@@ -38,6 +38,18 @@ const yfvp = YfBrand(
   ),
 );
 
+/// The family's theme. A switch that is on is white in the dark look, so its knob has to be dark there.
+ThemeData lookOf(YfPalette p) {
+  final t = yfTheme(p);
+  return t.copyWith(
+    switchTheme: t.switchTheme.copyWith(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? p.onAccent : const Color(0xFFFFFFFF),
+      ),
+    ),
+  );
+}
+
 /// Sponsor parts on the timeline.
 const sponsorYellow = Color(0xFFFFC94A);
 

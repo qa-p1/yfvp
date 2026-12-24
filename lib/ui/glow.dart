@@ -14,7 +14,7 @@ class Glow extends StatefulWidget {
 
   static final _themes = {
     for (final b in Brightness.values)
-      b: yfTheme(
+      b: lookOf(
         b == Brightness.dark
             ? yfvp.dark.copyWith(
                 surface: const Color(0x1FFFFFFF),
