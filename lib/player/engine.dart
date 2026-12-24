@@ -32,7 +32,7 @@ class Source {
 }
 
 /// What the lock screen, the headphones or the small window ask for.
-enum Ask { play, pause, toggle, next, previous, forward, back, seek, show }
+enum Ask { play, pause, toggle, next, previous, forward, back, seek, show, close }
 
 /// Plays one video at a time. There is one for iPhones and one for everything else, and the rest of the app can't tell which.
 abstract class Engine {
@@ -77,6 +77,9 @@ abstract class Engine {
   Future<bool> onWifi() async => true;
   Future<bool> canSmall() async => false;
   Future<void> setSmall(bool on) async {}
+
+  /// True when all of yfvp becomes the small window. An iPhone lifts only the picture out, and the pages stay.
+  bool get smallIsAll => false;
 
   /// Shows the system's list of televisions. False when this device has none.
   Future<bool> tv() async => false;

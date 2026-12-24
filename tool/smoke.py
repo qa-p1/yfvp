@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Starts a built yfvp and lets it play a small video: the window opens, the picture has its size, and the time moves.
 
-    tool/smoke.py <the app> [--picture shot.png] [--seconds 90] [--times 3]
+    tool/smoke.py <the app> [--picture shot.png] [--window] [--seconds 90] [--times 3]
 
+With --window it also fills the whole screen, becomes the small window that stays above the others, and comes back.
 It has a library of its own in a folder of its own, never goes out to the internet, and ends the yfvp it started.
 """
 
@@ -40,11 +41,27 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("app")
     a.add_argument("--picture")
+    a.add_argument("--window", action="store_true", help="the first time, also try the whole screen and the small window")
     a.add_argument("--seconds", type=int, default=90)
     a.add_argument("--times", type=int, default=3, help="a video that starts only most of the time shows up this way")
     a = a.parse_args()
     for _ in range(a.times):
         once(a)
+        a.window = False
+
+
+def look(r):
+    """What is wrong with the window, or None."""
+    w, full, small, again = (r[k] for k in ("window", "full", "small", "again"))
+    if not full["full"] or full["width"] * full["height"] <= w["width"] * w["height"]:
+        return "it did not fill the whole screen"
+    if small["full"] or not small["top"] or small["width"] > 700 or abs(small["width"] / small["height"] - 16 / 9) > 0.1:
+        return "it did not become a small window above the others"
+    if r["smallAt"] == r["smallAtLater"]:
+        return "the small window stood still"
+    if again["full"] or again["top"] or abs(again["width"] - w["width"]) > 12 or abs(again["height"] - w["height"]) > 12:
+        return "it did not come back as it was"
+    return None
 
 
 def once(a):
@@ -53,6 +70,8 @@ def once(a):
     log = os.path.join(folder, "log.txt")
     env = dict(os.environ, YFVP_DIR=os.path.join(folder, "data"), YFVP_SMOKE=os.path.join(HERE, "smoke.mp4"), YFVP_SMOKE_OUT=out)
     env["YFVP_AUDIO_OUT"] = "null"  # machines that build have no loudspeaker
+    if a.window:
+        env["YFVP_SMOKE_WINDOW"] = "1"
     why = None
     with open(log, "wb") as to:
         running = subprocess.Popen([os.path.abspath(a.app)], env=env, stdout=to, stderr=subprocess.STDOUT)
@@ -65,6 +84,12 @@ def once(a):
                 if time.monotonic() > end:
                     why = f"nothing played within {a.seconds} seconds"
                     break
+                for step in ("window", "full", "small", "again"):
+                    if os.path.exists(f"{out}.{step}"):
+                        time.sleep(0.6)
+                        if a.picture:
+                            picture(a.picture.replace(".png", f"-{step}.png"))
+                        os.remove(f"{out}.{step}")
                 time.sleep(0.2)
             if a.picture:
                 picture(a.picture)
@@ -81,6 +106,8 @@ def once(a):
         print(r)
         if r["failure"] or r["at"] < 2 or r["width"] != 640 or r["height"] != 360:
             why = "the video did not play"
+        elif a.window:
+            why = look(r)
     if why:
         with open(log, encoding="utf-8", errors="replace") as f:
             print(f.read()[-6000:])

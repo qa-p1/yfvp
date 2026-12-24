@@ -11,3 +11,7 @@ What changed in each version of yfvp, newest first.
 - **Channel pages:** a new layout, search in one channel, and Shorts as upright pictures.
 - **Home:** one feed.
 - **Search:** recent searches, your channels and topics before you type.
+- **Android:** picture in picture, playing on with the screen off, buttons on the lock screen and headphones, and videos that other apps share.
+- **Computers:** a small window that stays above the others, media keys, real full screen, and files or addresses dropped on the window.
+- **One window:** opening yfvp a second time brings the first to the front, in the place and size it had.
+- **Icons:** yfvp's own on every system.

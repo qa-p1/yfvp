@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,12 +18,16 @@ import '../pages/search.dart';
 import '../pages/watch.dart';
 import '../pages/you.dart';
 import '../player/ctl.dart';
+import '../system/desk.dart';
+import '../youtube/links.dart';
 import 'app.dart';
+import 'arrivals.dart';
 import 'bits.dart';
 import 'glow.dart';
 import 'keyboard_away.dart';
 import 'menu.dart';
 import 'sheets.dart';
+import 'small_window.dart';
 import 'stage.dart';
 
 /// The frame of the app: five pages, the bar or the sidebar, and over all of it the player, which is either a page or a small bar.
@@ -49,6 +55,10 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   double _h = 1;
   bool _shown = false, _full = false, _dragging = false, _awake = false, _byTurning = false;
   Timer? _turnTimer;
+
+  /// The size before yfvp became a small window. The pages keep it, so they are as they were when it is large again.
+  Size _size = Size.zero;
+  bool _tiny = false, _over = false;
 
   App get app => context.app;
   Ctl get ctl => app.ctl;
@@ -106,6 +116,16 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
 
   void _changed() {
     if (!mounted) return;
+    if (ctl.tiny != _tiny) {
+      _tiny = ctl.tiny;
+      // A sheet would lie over the small picture.
+      if (_tiny) Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
+      if (_tiny && Desk.here && ctl.full) ctl.setFull(false);
+      if (!_tiny && ctl.video != null) ctl.show(true);
+    }
+    if (_tiny) {
+      if (app.device case final Desk d) d.reshape(ctl.size);
+    }
     if (ctl.shown != _shown) {
       _shown = ctl.shown;
       _away = 0;
@@ -125,6 +145,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       }
       _leftSideways = !_full && (ctl.engine?.sideways.value ?? false);
       _directions(justLeft: !_full);
+      unawaited(app.device.setFull(_full));
       unawaited(SystemChrome.setEnabledSystemUIMode(_full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge));
     }
     if (_full && !_byTurning && !_turning && (ctl.engine?.sideways.value ?? false)) {
@@ -282,9 +303,15 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       _search.requestFocus();
       return KeyEventResult.handled;
     }
+    if (cmd && !typing && k == LogicalKeyboardKey.keyV) {
+      unawaited(_paste());
+      return KeyEventResult.handled;
+    }
     if (typing || cmd) return KeyEventResult.ignored;
     if (k == LogicalKeyboardKey.escape) {
-      if (ctl.full) {
+      if (ctl.tiny) {
+        unawaited(ctl.engine?.setSmall(false));
+      } else if (ctl.full) {
         ctl.setFull(false);
       } else if (ctl.shown) {
         ctl.show(false);
@@ -319,6 +346,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         if (!ctl.shown) ctl.show(true);
         _toggleFull();
       },
+      LogicalKeyboardKey.keyI when Desk.here && shift => () => unawaited(ctl.engine?.setSmall(!ctl.tiny)),
       LogicalKeyboardKey.keyI => () => ctl.show(!ctl.shown),
       LogicalKeyboardKey.keyC => ctl.toggleCaptions,
       LogicalKeyboardKey.keyN when shift => ctl.next,
@@ -337,6 +365,13 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     if (did == null) return KeyEventResult.ignored;
     did();
     return KeyEventResult.handled;
+  }
+
+  /// A copied address plays without going to the search first.
+  Future<void> _paste() async {
+    final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (Goal.of(t) == null) return ctl.say('There is no YouTube address to paste.');
+    await arrive(app, [t]);
   }
 
   void _faster(double by) {
@@ -378,114 +413,163 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         } else if (app.tab.value != 0) {
           app.tab.value = 0;
         } else {
-          SystemNavigator.pop();
+          unawaited(app.device.home().then((done) => done ? null : SystemNavigator.pop()));
         }
       },
-      child: Focus(
-        focusNode: _keys,
-        autofocus: true,
-        onKeyEvent: _key,
-        child: Scaffold(
-          resizeToAvoidBottomInset: false,
-          body: LayoutBuilder(
-            builder: (context, c) {
-              _h = c.maxHeight;
-              final wide = c.maxWidth >= YfSize.wide, pad = MediaQuery.viewPaddingOf(context);
-              final pages = ValueListenableBuilder(
-                valueListenable: app.tab,
-                builder: (context, tab, _) => NavigatorPopHandler(
-                  child: Navigator(
-                    key: app.nav,
-                    observers: [_pages],
-                    onGenerateRoute: (_) => MaterialPageRoute<void>(
-                      builder: (_) => ValueListenableBuilder(
-                        valueListenable: app.tab,
-                        builder: (_, tab, _) => Scaffold(
-                          resizeToAvoidBottomInset: false,
-                          body: IndexedStack(
-                            index: tab,
-                            children: [
-                              const HomePage(),
-                              SearchPage(focus: _search),
-                              const TabsPage(),
-                              const LibraryPage(),
-                              const YouPage(),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-              final barBottom = (pad.bottom > 0 ? pad.bottom - 6 : 0) + 14.0;
-              return Stack(
-                // Without it an empty child would shrink the whole app to nothing.
-                fit: StackFit.expand,
-                children: [
-                  Positioned.fill(
-                    child: wide
-                        ? Row(
-                            children: [
-                              ValueListenableBuilder(
-                                valueListenable: app.tab,
-                                builder: (_, tab, _) => _Side(tab: tab, onTab: _tab),
-                              ),
-                              Expanded(child: pages),
-                            ],
-                          )
-                        : pages,
-                  ),
-                  // What scrolls under the bar gets quieter, so that the bar stays easy to read.
-                  if (!wide)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: barBottom + 58 + (ctl.video != null ? 110 : 44),
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0, 0.55, 1],
-                              colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: 0.82), p.bg],
+      child: _dropped(
+        Focus(
+          focusNode: _keys,
+          autofocus: true,
+          onKeyEvent: _key,
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: LayoutBuilder(
+              builder: (context, c) {
+                // Android makes the window small a moment before it says so.
+                final tiny = ctl.video != null && (ctl.tiny || Platform.isAndroid && c.biggest.shortestSide < 190);
+                if (!tiny || _size.isEmpty) _size = c.biggest;
+                final size = _size;
+                _h = size.height;
+                final wide = size.width >= YfSize.wide, pad = MediaQuery.viewPaddingOf(context);
+                final pages = ValueListenableBuilder(
+                  valueListenable: app.tab,
+                  builder: (context, tab, _) => NavigatorPopHandler(
+                    child: Navigator(
+                      key: app.nav,
+                      observers: [_pages],
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                        builder: (_) => ValueListenableBuilder(
+                          valueListenable: app.tab,
+                          builder: (_, tab, _) => Scaffold(
+                            resizeToAvoidBottomInset: false,
+                            body: IndexedStack(
+                              index: tab,
+                              children: [
+                                const HomePage(),
+                                SearchPage(focus: _search),
+                                const TabsPage(),
+                                const LibraryPage(),
+                                const YouPage(),
+                              ],
                             ),
                           ),
                         ),
                       ),
                     ),
-                  if (!wide)
-                    AnimatedBuilder(
-                      animation: _open,
-                      builder: (_, child) => Positioned(
-                        left: 14,
-                        right: 14,
-                        bottom: barBottom - _open.value * 130,
-                        child: ValueListenableBuilder(
-                          valueListenable: app.tab,
-                          builder: (_, tab, _) => _Bar(tab: tab, onTab: _tab),
+                  ),
+                );
+                final barBottom = (pad.bottom > 0 ? pad.bottom - 6 : 0) + 14.0;
+                if (tiny) {
+                  return ColoredBox(
+                    color: Colors.black,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // The pages wait unseen, in the size they had.
+                        Offstage(
+                          child: OverflowBox(
+                            minWidth: size.width,
+                            maxWidth: size.width,
+                            minHeight: size.height,
+                            maxHeight: size.height,
+                            child: MediaQuery(
+                              data: MediaQuery.of(context).copyWith(size: size),
+                              child: TickerMode(enabled: false, child: pages),
+                            ),
+                          ),
                         ),
+                        _stageOf(wide: false, mini: true),
+                        if (Desk.here) const SmallWindow(),
+                      ],
+                    ),
+                  );
+                }
+                return _Drop(
+                  on: _over,
+                  child: Stack(
+                    // Without it an empty child would shrink the whole app to nothing.
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        child: wide
+                            ? Row(
+                                children: [
+                                  ValueListenableBuilder(
+                                    valueListenable: app.tab,
+                                    builder: (_, tab, _) => _Side(tab: tab, onTab: _tab),
+                                  ),
+                                  Expanded(child: pages),
+                                ],
+                              )
+                            : pages,
                       ),
-                    ),
-                  if (ctl.video != null) ..._player(context, c.biggest, wide, pad, barBottom),
-                  if (!ctl.shown)
-                    Positioned(
-                      left: 14,
-                      right: 14,
-                      bottom: wide ? 26 : barBottom + 68 + (ctl.video != null ? 74 : 0),
-                      child: Center(child: NoteBar(ctl.note)),
-                    ),
-                ],
-              );
-            },
+                      // What scrolls under the bar gets quieter, so that the bar stays easy to read.
+                      if (!wide)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: barBottom + 58 + (ctl.video != null ? 110 : 44),
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: const [0, 0.55, 1],
+                                  colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: 0.82), p.bg],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (!wide)
+                        AnimatedBuilder(
+                          animation: _open,
+                          builder: (_, child) => Positioned(
+                            left: 14,
+                            right: 14,
+                            bottom: barBottom - _open.value * 130,
+                            child: ValueListenableBuilder(
+                              valueListenable: app.tab,
+                              builder: (_, tab, _) => _Bar(tab: tab, onTab: _tab),
+                            ),
+                          ),
+                        ),
+                      if (ctl.video != null) ..._player(context, size, wide, pad, barBottom),
+                      if (!ctl.shown)
+                        Positioned(
+                          left: 14,
+                          right: 14,
+                          bottom: wide ? 26 : barBottom + 68 + (ctl.video != null ? 74 : 0),
+                          child: Center(child: NoteBar(ctl.note)),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            backgroundColor: p.bg,
           ),
-          backgroundColor: p.bg,
         ),
       ),
     );
   }
+
+  /// Files and addresses that are pulled onto the window of a computer.
+  Widget _dropped(Widget child) => !Desk.here
+      ? child
+      : DropTarget(
+          onDragEntered: (_) => setState(() => _over = true),
+          onDragExited: (_) => setState(() => _over = false),
+          onDragDone: (d) {
+            setState(() => _over = false);
+            final paths = [for (final f in d.files) f.path];
+            final links = LineSplitter.split(d.rawText ?? '').where((l) => l.startsWith('http')).toList();
+            unawaited(arrive(app, paths.isEmpty ? links : paths));
+          },
+          child: child,
+        );
 
   List<Widget> _player(BuildContext context, Size s, bool wide, EdgeInsets pad, double barBottom) {
     final p = context.yf, full = ctl.full, glow = ctl.set.glow && !ctl.video!.mine;
@@ -632,20 +716,59 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
             ),
           );
         },
-        child: Stage(
-          key: _stage,
-          video: KeyedSubtree(key: _pic, child: ctl.engine?.view() ?? const SizedBox()),
-          mini: !ctl.shown && !_dragging,
-          wide: wide,
-          onDrag: _drag,
-          onDragEnd: _dragEnd,
-          onLift: _lifted,
-          onLiftEnd: _liftEnd,
-          onFull: _toggleFull,
-          onSmall: () => ctl.show(false),
-        ),
+        child: _stageOf(wide: wide, mini: !ctl.shown && !_dragging),
       ),
     ];
+  }
+
+  Widget _stageOf({required bool wide, required bool mini}) => Stage(
+    key: _stage,
+    video: KeyedSubtree(key: _pic, child: ctl.engine?.view() ?? const SizedBox()),
+    mini: mini,
+    wide: wide,
+    onDrag: _drag,
+    onDragEnd: _dragEnd,
+    onLift: _lifted,
+    onLiftEnd: _liftEnd,
+    onFull: _toggleFull,
+    onSmall: () => ctl.show(false),
+  );
+}
+
+/// Shows that yfvp takes what is held over it.
+class _Drop extends StatelessWidget {
+  const _Drop({required this.on, required this.child});
+  final bool on;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.yf;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        IgnorePointer(
+          child: AnimatedOpacity(
+            opacity: on ? 1 : 0,
+            duration: context.yfCalm ? Duration.zero : YfMotion.quick,
+            child: ColoredBox(
+              color: p.bg.withValues(alpha: 0.88),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 14,
+                  children: [
+                    Icon(Ph.filmStrip, size: 44, color: p.ink),
+                    Text('Drop it to play', style: YfType.title.copyWith(color: p.ink)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

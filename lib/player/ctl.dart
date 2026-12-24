@@ -165,6 +165,7 @@ class Ctl extends ChangeNotifier {
       old?.size.removeListener(_changed);
       old?.waiting.removeListener(_changed);
       old?.sideways.removeListener(_changed);
+      old?.small.removeListener(_changed);
       unawaited(old?.close());
       engine = want;
       want.at.addListener(_tick);
@@ -172,6 +173,7 @@ class Ctl extends ChangeNotifier {
       want.size.addListener(_changed);
       want.waiting.addListener(_changed);
       want.sideways.addListener(_changed);
+      want.small.addListener(_changed);
       want.onEnd = _ended;
       want.onError = _broke;
       want.onAsk = _asked;
@@ -780,13 +782,19 @@ class Ctl extends ChangeNotifier {
         seek(to);
       case Ask.show:
         show(true);
+      case Ask.close:
+        close();
     }
   }
 
   /// The choices changed, and the system has to know.
   void choicesChanged() => unawaited(engine?.choices(background: set.background, pip: set.pip, jump: set.jump));
 
+  /// All of yfvp is one small window over the others now.
+  bool get tiny => (engine?.small.value ?? false) && (engine?.smallIsAll ?? false);
+
   void close() {
+    if (tiny) unawaited(engine?.setSmall(false));
     _save();
     _turn++;
     video = null;

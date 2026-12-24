@@ -1,22 +1,57 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'core/smoke.dart';
 import 'pages/start.dart';
+import 'system/desk.dart';
+import 'system/linux_entry.dart';
+import 'system/phone.dart';
+import 'system/single.dart';
 import 'ui/app.dart';
+import 'ui/arrivals.dart';
 import 'ui/brand.dart';
 import 'ui/keyboard_away.dart';
 import 'ui/shell.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Two of them would write the same files. The second one hands over what it was opened with, and leaves.
+  final given = args.where((a) => !a.startsWith('--')).toList();
+  SingleCopy? single;
+  if (Desk.here) {
+    single = await SingleCopy.claim((await App.folder()).path, given);
+    if (single == null) exit(0);
+  }
   MediaKit.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final app = await App.start();
   if (trying) app.lib.set((s) => s.welcomed = true);
   runApp(Yfvp(app));
-  if (trying) smoke(app.ctl);
+  app.device.onOpen = (what, name) => unawaited(arrive(app, [what], name: name));
+  switch (app.device) {
+    case final Phone p:
+      unawaited(p.start().catchError((Object e) => debugPrint('phone: $e')));
+    case final Desk d:
+      d.beforeEnd = () async {
+        app.ctl.close();
+        app.lib.save();
+        await app.store.flush();
+        await d.store.flush();
+      };
+      d.onFullEnded = () => app.ctl.setFull(false);
+      d.start();
+      single?.onArgs = (l) {
+        d.show();
+        unawaited(arrive(app, l));
+      };
+      if (given.isNotEmpty) unawaited(arrive(app, given));
+      if (Platform.isLinux && !trying) unawaited(registerOnLinux());
+  }
+  if (trying) smoke(app);
 }
 
 class Yfvp extends StatelessWidget {

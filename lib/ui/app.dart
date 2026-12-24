@@ -20,6 +20,10 @@ import '../player/ctl.dart';
 import '../player/engine.dart';
 import '../player/hls.dart';
 import '../player/mpv.dart';
+import '../system/desk.dart';
+import '../system/device.dart';
+import '../system/phone.dart';
+import '../system/session.dart';
 import '../youtube/account.dart';
 import '../youtube/models.dart';
 import '../youtube/resolver.dart';
@@ -36,7 +40,9 @@ class App {
     Engine Function(Video)? engine,
     Future<String?> Function()? readKey,
     Future<void> Function(String?)? writeKey,
-  }) : web = web ?? Web(),
+    Device? device,
+  }) : device = device ?? Device(),
+       web = web ?? Web(),
        store = Store(data) {
     lib = Library(store);
     rules = Rules(lib);
@@ -61,6 +67,17 @@ class App {
         unawaited(AppleEngine.busy(busy).catchError((_) {}));
       });
     }
+    if (this.device is Phone) {
+      saver.addListener(() {
+        final e = saver.part.entries.firstOrNull;
+        final all = saver.part.length, one = e == null ? null : lib.saved[e.key]?.video.title;
+        this.device.busy(
+          on: e != null,
+          title: all > 1 ? '$all videos' : one ?? 'yfvp',
+          part: all > 0 ? saver.part.values.reduce((a, b) => a + b) / all : 0,
+        );
+      });
+    }
     feeds = Feeds(yt, account, lib, store);
     faces = Faces(yt, lib, store);
     pictures = Pictures(this.web, Directory(p.join(cache.path, 'pictures')));
@@ -77,13 +94,18 @@ class App {
     );
   }
 
+  /// Where everything is kept that this person has. Another folder for a yfvp that is only being tried.
+  static Future<Directory> folder() async =>
+      Directory(p.join(_own ?? (await getApplicationSupportDirectory()).path, 'yfvp'));
+  static final _own = Platform.environment['YFVP_DIR'];
+
   static Future<App> start() async {
-    // Another folder for a yfvp that is only being tried.
-    final own = Platform.environment['YFVP_DIR'];
-    final data = own == null ? await getApplicationSupportDirectory() : Directory(own);
+    final own = _own, data = await folder();
     final cache = own == null ? await getApplicationCacheDirectory() : Directory(p.join(own, 'cache'));
-    if (Platform.isLinux || own != null) _keyFile = File(p.join(data.path, 'yfvp', 'key'));
-    final app = App(data: Directory(p.join(data.path, 'yfvp')), cache: cache);
+    if (Platform.isLinux || own != null) _keyFile = File(p.join(data.path, 'key'));
+    final phone = Platform.isAndroid ? Phone() : null;
+    final app = App(data: data, cache: cache, device: phone ?? (Desk.here ? Desk(Store(data)) : null));
+    app.session = await Session.start(cache).timeout(const Duration(seconds: 4), onTimeout: () => null);
     try {
       await app.account.load();
     } on Object catch (e) {
@@ -95,6 +117,8 @@ class App {
   final Web web;
   final Store store;
   final Directory cache;
+  final Device device;
+  Session? session;
   late final Library lib;
   late final Rules rules;
   late final Tube tube;
@@ -157,8 +181,9 @@ class App {
   /// Files that Apple's player reads. Everything else goes to mpv.
   static final _appleFiles = RegExp(r'\.(mp4|m4v|mov|m4a|mp3|aac|wav)$', caseSensitive: false);
 
-  Engine _engine(Video v) =>
-      onApple && (v.file == null || _appleFiles.hasMatch(v.file!)) ? _apple ??= AppleEngine() : _mpv ??= MpvEngine();
+  Engine _engine(Video v) => onApple && (v.file == null || _appleFiles.hasMatch(v.file!))
+      ? _apple ??= AppleEngine()
+      : _mpv ??= MpvEngine(device: device, session: session, cache: cache);
 
   Future<void> erase() async {
     ctl.close();

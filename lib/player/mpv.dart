@@ -3,15 +3,18 @@ import 'dart:ffi' hide Size;
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../system/device.dart';
+import '../system/session.dart';
 import 'engine.dart';
 
 /// mpv, for Android and computers, and for the files that Apple's player doesn't know.
 class MpvEngine extends Engine {
-  MpvEngine() {
+  MpvEngine({Device? device, this.session, this.cache}) : device = device ?? Device() {
     final s = _p.stream;
     _subs = [
       s.position.listen((d) => at.value = d.inMilliseconds / 1000),
@@ -32,6 +35,81 @@ class MpvEngine extends Engine {
           onError?.call(e);
       }),
     ];
+    session?.onAsk = (a, to) => onAsk?.call(a, to);
+    session?.onQuiet = (q) {
+      _quiet = q;
+      unawaited(_p.setVolume(_level * _quiet * 100));
+    };
+    this.device.onClosed = () => onAsk?.call(Ask.pause, 0);
+    this.device.small.addListener(_smallChanged);
+    this.device.sideways.addListener(_sidewaysChanged);
+    for (final l in [playing, waiting, length, size]) {
+      l.addListener(_tell);
+    }
+    playing.addListener(_loud);
+    at.addListener(_tellTime);
+    if (Platform.isAndroid) _life = AppLifecycleListener(onStateChange: _left);
+  }
+
+  final Device device;
+  final Session? session;
+  final Directory? cache;
+  AppLifecycleListener? _life;
+  Now _now = const Now();
+  bool _background = true, _pip = true, _listening = false, _away = false, _open = false;
+  double _speed = 1, _level = 1, _quiet = 1, _lastAt = 0;
+  DateTime _lastTold = DateTime(0);
+
+  void _smallChanged() => small.value = device.small.value;
+  void _sidewaysChanged() => sideways.value = device.sideways.value;
+
+  void _loud() {
+    if (playing.value) unawaited(session?.loud());
+  }
+
+  void _tell() {
+    device.leaving(small: _open && _pip && playing.value && !_listening, video: size.value);
+    if (!_open) return;
+    _lastTold = DateTime.now();
+    _lastAt = at.value;
+    session?.show(
+      Now(
+        title: _now.title,
+        channel: _now.channel,
+        picture: _now.picture,
+        live: _now.live,
+        next: _now.next,
+        previous: _now.previous,
+        length: length.value,
+        at: at.value,
+        speed: _speed,
+        playing: playing.value,
+        waiting: waiting.value && playing.value,
+      ),
+    );
+  }
+
+  /// The system counts on by itself. It has to hear of jumps, and now and then, so that both stay together.
+  void _tellTime() {
+    if (!_open) return;
+    final past = DateTime.now().difference(_lastTold).inMilliseconds / 1000;
+    final here = playing.value ? _lastAt + past * _speed : _lastAt;
+    // Linux and Windows only show the last number they were given.
+    if (past >= (Platform.isLinux || Platform.isWindows ? 1 : 15) || (at.value - here).abs() > 1.5) _tell();
+  }
+
+  /// Android: nobody sees yfvp any more, or somebody does again.
+  void _left(AppLifecycleState s) {
+    if (s == AppLifecycleState.paused && !_away) {
+      _away = true;
+      if (!_background && playing.value) onAsk?.call(Ask.pause, 0);
+      // A picture that nobody sees costs battery and data.
+      unawaited(_set('vid', 'no'));
+    } else if (s == AppLifecycleState.resumed && _away) {
+      _away = false;
+      // First the surface, which Android has taken away, and then the picture.
+      Timer(const Duration(milliseconds: 250), () => _away || _listening ? null : unawaited(_set('vid', 'auto')));
+    }
   }
 
   final Player _p = Player(
@@ -55,7 +133,14 @@ class MpvEngine extends Engine {
   }
 
   @override
-  List<String> get codecs => const ['av01', 'vp9', 'vp09', 'avc1'];
+  List<String> get codecs => switch (device.codecs) {
+    final own? => [
+      for (final c in own) ...[c, if (c == 'vp9') 'vp09'],
+      // Every device can do this one, if it must.
+      if (!own.contains('avc1')) 'avc1',
+    ],
+    _ => const ['av01', 'vp9', 'vp09', 'avc1'],
+  };
   @override
   bool get wantsOne => false;
   @override
@@ -64,6 +149,8 @@ class MpvEngine extends Engine {
   @override
   Future<void> open(Source s) async {
     _opened = false;
+    _open = true;
+    _speed = s.rate;
     size.value = Size.zero;
     at.value = s.start;
     // A file that is opened before mpv has a surface to draw on can stay without a picture for good.
@@ -84,6 +171,8 @@ class MpvEngine extends Engine {
     await _p.setRate(s.rate);
     if (s.play) await _p.play();
     _opened = true;
+    if (_away) await _set('vid', 'no');
+    _tell();
   }
 
   @override
@@ -97,21 +186,86 @@ class MpvEngine extends Engine {
   }
 
   @override
-  Future<void> rate(double r) => _p.setRate(r);
+  Future<void> rate(double r) async {
+    _speed = r;
+    await _p.setRate(r);
+    _tell();
+  }
+
   @override
-  Future<void> volume(double v) => _p.setVolume(v * 100);
+  Future<void> volume(double v) {
+    _level = v;
+    return _p.setVolume(v * _quiet * 100);
+  }
+
   @override
   Future<void> limit(int width, int height) async {}
   @override
   Future<void> fill(bool on) async => _fill.value = on;
   @override
-  Future<void> listen(bool on) => _set('vid', on ? 'no' : 'auto');
+  Future<void> listen(bool on) async {
+    _listening = on;
+    _tell();
+    await _set('vid', on || _away ? 'no' : 'auto');
+  }
+
   @override
   Future<void> close() async {
-    _opened = false;
+    _opened = _open = false;
+    device.leaving(small: false, video: Size.zero);
+    session?.gone();
     await _p.stop();
     at.value = length.value = loaded.value = 0;
   }
+
+  @override
+  Future<void> describe({
+    required String title,
+    required String channel,
+    required String picture,
+    Uint8List? bytes,
+    bool live = false,
+  }) async {
+    var u = picture.isEmpty ? null : Uri.tryParse(picture);
+    // Windows wants an address, the others are quicker with a file.
+    if (bytes != null && cache != null && session != null && !Platform.isWindows)
+      u = await Session.keep(cache!, picture.hashCode.toRadixString(16), bytes);
+    _now = Now(title: title, channel: channel, picture: u, live: live, next: _now.next, previous: _now.previous);
+    _tell();
+  }
+
+  @override
+  Future<void> around({required bool next, required bool previous}) async {
+    _now = Now(
+      title: _now.title,
+      channel: _now.channel,
+      picture: _now.picture,
+      live: _now.live,
+      next: next,
+      previous: previous,
+    );
+    _tell();
+  }
+
+  @override
+  Future<void> choices({required bool background, required bool pip, required int jump}) async {
+    _background = background;
+    _pip = pip;
+    _tell();
+  }
+
+  @override
+  Future<bool> onWifi() => device.onWifi();
+  @override
+  Future<double?> brightness([double? to]) => device.brightness(to);
+  @override
+  Future<double?> loudness([double? to]) => device.loudness(to);
+  @override
+  bool get smallIsAll => true;
+  @override
+  Future<bool> canSmall() => device.canSmall();
+  @override
+  Future<void> setSmall(bool on) => device.setSmall(on, size.value);
 
   @override
   Widget view() => ValueListenableBuilder(
@@ -129,6 +283,9 @@ class MpvEngine extends Engine {
     for (final s in _subs) {
       s.cancel();
     }
+    _life?.dispose();
+    device.small.removeListener(_smallChanged);
+    device.sideways.removeListener(_sidewaysChanged);
     _p.dispose();
   }
 }

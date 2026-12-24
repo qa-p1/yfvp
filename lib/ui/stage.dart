@@ -431,6 +431,7 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
         final on =
             (_controls || over) && !widget.mini && _doing != _Doing.holding && _doing != _Doing.dragging && !ctl.locked;
         return MouseRegion(
+          cursor: ctl.full && !on ? SystemMouseCursors.none : MouseCursor.defer,
           onHover: (_) {
             if (!_controls) {
               _show();
@@ -507,7 +508,7 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
                     if (ctl.loading && !widget.mini || (e?.waiting.value ?? false) && ctl.playing)
                       const IgnorePointer(child: Center(child: _Spinner())),
                     if (ctl.failure != null && !widget.mini) _Broken(ctl.failure!, onSmall: widget.onSmall),
-                    if (ctl.engine?.small.value ?? false)
+                    if (!ctl.tiny && (ctl.engine?.small.value ?? false))
                       const _Elsewhere(Ph.pictureInPicture, 'It plays in the small window.'),
                     if (ctl.engine?.onTv.value ?? false) const _Elsewhere(Ph.television, 'It plays on the TV.'),
                     if (!widget.mini)

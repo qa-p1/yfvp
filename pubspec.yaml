@@ -13,7 +13,11 @@ dependencies:
   yf_kit:
     path: packages/yf_kit
   archive: ^4.0.7
+  audio_service: ^0.18.19
+  audio_service_mpris: ^0.2.1
+  audio_session: ^0.2.4
   crypto: ^3.0.7
+  desktop_drop: ^0.8.4
   file_picker: ^13.6.3
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
@@ -21,12 +25,15 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_libs_video: ^1.0.7
   media_kit_video: ^2.0.1
+  nativeapi: ^0.6.3
   path: ^1.9.1
   path_provider: ^2.1.7
   qr_flutter: ^4.1.0
   share_plus: ^13.3.1
+  smtc_windows: ^1.1.0
   url_launcher: ^6.3.3
   wakelock_plus: ^1.8.0
+  window_manager: ^0.7.2
   ffi: ^2.2.0
 
 dev_dependencies:
@@ -36,3 +43,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon/icon.png

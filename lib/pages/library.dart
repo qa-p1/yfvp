@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -11,13 +9,13 @@ import 'package:yf_kit/yf_kit.dart';
 import '../core/failure.dart';
 import '../core/say.dart';
 import '../ui/app.dart';
+import '../data/files.dart';
 import '../data/library.dart';
 import '../ui/bits.dart';
 import '../ui/download.dart';
 import '../ui/menu.dart';
 import '../ui/pieces.dart';
 import '../ui/sheets.dart';
-import '../youtube/models.dart';
 import 'channels.dart';
 import 'history.dart';
 import 'playlist.dart';
@@ -522,10 +520,6 @@ class FilesShelf extends StatefulWidget {
 }
 
 class _FilesShelfState extends State<FilesShelf> {
-  static final _kinds = RegExp(
-    r'\.(mp4|m4v|mov|mkv|webm|avi|wmv|flv|ts|m2ts|mpg|mpeg|3gp|ogv|mp3|m4a|aac|flac|opus|ogg|wav)$',
-    caseSensitive: false,
-  );
   List<File> _files = const [];
 
   @override
@@ -540,7 +534,7 @@ class _FilesShelfState extends State<FilesShelf> {
       final d = await getApplicationDocumentsDirectory();
       // On a phone this folder is the app's own, and people put files there with the Files app. On a computer it is everything they have.
       if (!phone) return;
-      final l = d.listSync(recursive: true).whereType<File>().where((f) => _kinds.hasMatch(f.path)).toList()
+      final l = d.listSync(recursive: true).whereType<File>().where((f) => playable.hasMatch(f.path)).toList()
         ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       if (mounted) setState(() => _files = l);
     } on Object {
@@ -548,20 +542,13 @@ class _FilesShelfState extends State<FilesShelf> {
     }
   }
 
-  static Video _video(String path) => Video(
-    // By name, because the folder of an app gets another path with every update on an iPhone.
-    id: 'f${sha1.convert(utf8.encode(p.basename(path))).toString().substring(0, 16)}',
-    title: p.basenameWithoutExtension(path),
-    file: path,
-  );
-
   Future<void> _pick() async {
     final app = context.app;
     try {
       final r = await FilePicker.pickFiles(type: FileType.any);
       final l = [
         for (final f in r)
-          if (f.path != null && _kinds.hasMatch(f.path!)) _video(f.path!),
+          if (f.path != null && playable.hasMatch(f.path!)) ownVideo(f.path!),
       ];
       if (l.isEmpty) {
         if (r.isNotEmpty) app.ctl.say('yfvp does not know this kind of file.');
@@ -594,7 +581,7 @@ class _FilesShelfState extends State<FilesShelf> {
                 icon: Ph.filmStrip,
                 title: p.basenameWithoutExtension(f.path),
                 detail: '${p.extension(f.path).substring(1).toUpperCase()}, ${size(f.lengthSync())}',
-                onTap: () => app.ctl.open(_video(f.path)),
+                onTap: () => app.ctl.open(ownVideo(f.path)),
               ),
           ]),
       ],
