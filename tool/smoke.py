@@ -61,6 +61,17 @@ def use(pid):
     return f"yfvp took {int(memory) // 1000} MB of memory" if int(memory) > LIMIT else None
 
 
+def stuck(pid):
+    """It should have been done by now. What is a Mac's main thread waiting for?"""
+    try:
+        said = subprocess.run(["sample", str(pid), "2", "-mayDie"], capture_output=True, text=True, timeout=40).stdout
+    except subprocess.TimeoutExpired:
+        print("  nobody can look inside either", flush=True)
+        return
+    at = said.find("Call graph:")
+    print("What it was doing after a while:", said[at : at + 9000] if at >= 0 else said[-1500:], sep="\n", flush=True)
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("app")
@@ -105,6 +116,7 @@ def once(a):
         running = subprocess.Popen([*polite, os.path.abspath(a.app)], env=env, stdout=to, stderr=subprocess.STDOUT)
         try:
             end = time.monotonic() + a.seconds
+            inside = time.monotonic() + min(25, a.seconds / 2) if sys.platform == "darwin" and shutil.which("sample") else None
             while not os.path.exists(out):
                 if running.poll() is not None:
                     why = f"yfvp ended by itself with {running.returncode}"
@@ -112,6 +124,9 @@ def once(a):
                 if time.monotonic() > end:
                     why = f"nothing played within {a.seconds} seconds"
                     break
+                if inside and time.monotonic() > inside:
+                    inside = None
+                    stuck(running.pid)
                 why = use(running.pid)
                 if why:
                     break

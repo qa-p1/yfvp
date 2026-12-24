@@ -127,11 +127,8 @@ jobs:
         run: |
           mkdir seen
           for i in $(seq ${{ inputs.mac }}); do
-            python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 60 > seen/$i.txt 2>&1 &
-            me=$!
-            for t in $(seq 25); do sleep 1; kill -0 $me 2>/dev/null || break; done
-            if kill -0 $me 2>/dev/null; then sample yfvp 2 -file seen/$i-stack.txt > /dev/null 2>&1 || true; fi
-            if wait $me; then echo "$i plays"; else echo "$i stands still"; cat seen/$i.txt; fi
+            python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 60 > seen/$i.txt 2>&1 && ok=1 || ok=0
+            if [ $ok = 1 ]; then echo "$i plays"; else echo "$i stands still"; cat seen/$i.txt; fi
           done
       - uses: actions/upload-artifact@v4
         if: ${{ inputs.mac != '' }}

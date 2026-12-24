@@ -120,16 +120,17 @@ void main() {
   test("one of YouTube's lists plays through this device, picture and sound", () async {
     final d = Directory.systemTemp.createTempSync('yfvp_relay');
     addTearDown(() => d.deleteSync(recursive: true));
-    Future<void> make(List<String> what, String name, String end) async {
+    // YouTube's pictures are ts and its voices plain aac. A newer ffmpeg refuses a part that is not what its name says.
+    Future<void> make(List<String> what, String name, String end, String kind) async {
       final r = await Process.run('ffmpeg', [
-        ...['-v', 'error', '-i', 'tool/smoke.mp4', ...what, '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'],
-        ...['-hls_segment_filename', '${d.path}/$name%d.$end', '${d.path}/$name.m3u8'],
+        ...['-v', 'error', '-i', 'tool/smoke.mp4', ...what, '-c', 'copy', '-f', 'segment', '-segment_time', '2'],
+        ...['-segment_format', kind, '-segment_list', '${d.path}/$name.m3u8', '${d.path}/$name%d.$end'],
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
     }
 
-    await make(['-map', '0:v', '-c', 'copy'], 'v', 'ts');
-    await make(['-map', '0:a', '-c', 'copy'], 'a', 'ts');
+    await make(['-map', '0:v'], 'v', 'ts', 'mpegts');
+    await make(['-map', '0:a'], 'a', 'aac', 'adts');
     File('${d.path}/all.m3u8').writeAsStringSync(
       '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="x",DEFAULT=YES,URI="a.m3u8"\n'
       '#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="avc1.42C01E,mp4a.40.2",AUDIO="a"\nhttps://r1.googlevideo.com/v.m3u8\n',
@@ -149,7 +150,7 @@ void main() {
       ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_type,nb_read_packets', '-of', 'csv=p=0', '$u'],
       environment: {'no_proxy': '127.0.0.1', 'http_proxy': ''},
     );
-    expect('${r.stdout}', allOf(contains('video,'), contains('audio,')));
+    expect('${r.stdout}', allOf(contains('video,'), contains('audio,')), reason: '${r.stderr}');
     expect(out.toSet(), {'me'});
 
     // It goes to YouTube for the player, and nowhere else.
