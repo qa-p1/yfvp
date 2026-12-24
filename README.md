@@ -4,7 +4,7 @@
 
 **Every video. None of the noise.** A player for YouTube and for your own files, without ads, that keeps playing when you leave.
 
-Free, open source, no account needed, no ads. It runs on iPhone and iPad now. Android, Windows, Mac and Linux are being built.
+Free, open source, no account needed, no ads. It runs on Android, iPhone and iPad, Windows, Mac and Linux.
 
 <p>
   <img src="assets/readme/start.png" width="230" alt="The first page: Every video. None of the noise.">
@@ -26,9 +26,13 @@ Free, open source, no account needed, no ads. It runs on iPhone and iPad now. An
 
 ## Get it
 
-There is no release yet. Every push builds an app under [Actions](https://github.com/qa-p1/yfvp/actions).
+Take the file for your device from the [releases](https://github.com/qa-p1/yfvp/releases).
 
+- **Android 7 or later:** `yfvp-android-arm64.apk`, or `yfvp-android-universal.apk` if that does not fit.
 - **iPhone and iPad, iOS 15 or later:** `yfvp-ios-unsigned.ipa`. It is unsigned, so it needs a sideloading tool such as AltStore, SideStore or Sideloadly.
+- **Windows 10 or later:** `yfvp-windows-setup.exe`, or `yfvp-windows-x64.zip` without installing.
+- **macOS:** `yfvp-macos.dmg`.
+- **Linux:** `yfvp-linux-amd64.deb`, `yfvp-linux-x86_64.AppImage` or `yfvp-linux-x64.tar.gz`.
 
 ## How it works
 
