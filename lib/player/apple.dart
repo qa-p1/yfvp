@@ -47,6 +47,9 @@ class AppleEngine extends Engine {
     if (e['do'] case final String s) onAsk?.call(Ask.values.byName(s), n('to') ?? 0);
   }
 
+  /// Something is being downloaded. It gets a little time when the app is left.
+  static Future<void> busy(bool on) => _do.invokeMethod<void>('busy', {'on': on});
+
   Future<T?> _tell<T>(String what, [Map<String, Object?>? a]) => _do.invokeMethod<T>(what, a);
 
   @override

@@ -17,7 +17,7 @@ Free, open source, no account needed, no ads. It runs on iPhone and iPad now. An
 - **Fingers:** hold the video for double speed, swipe up to keep it, swipe down to end it. Tap twice to jump, slide to go through the video, pinch to fill the screen, swipe down to make it small.
 - **When you leave:** picture in picture, sound with the screen off, and buttons on the lock screen, headphones and in the car.
 - **Skipping:** sponsors, intros and "subscribe" parts, marked by the people of SponsorBlock. Chapters, and the part others watched most.
-- **Your feed:** only your channels, newest first, with an end. Your real YouTube feed if you sign in. Discover, which says why each video is there.
+- **Your feed:** only your real YouTube feed if you sign in, or what is new from your channels, newest first, with an end.
 - **Never see:** Shorts, videos made by AI, members only, words and channels you choose. Every list says how many it left out.
 - **Words:** the whole text beside the video, search inside it, and always the original voice instead of a dubbed one.
 - **Keeping:** open videos like tabs, a queue, playlists, watch later, and saved videos for a trip.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -52,6 +53,14 @@ class App {
       codecs: () => ctl.engine?.codecs ?? (onApple ? const ['avc1'] : const ['avc1', 'av01']),
       say: (t, {action, run}) => ctl.say(t, action: action, run: run),
     )..findAgain();
+    if (Platform.isIOS) {
+      var busy = false;
+      saver.addListener(() {
+        if (saver.part.isNotEmpty == busy) return;
+        busy = !busy;
+        unawaited(AppleEngine.busy(busy).catchError((_) {}));
+      });
+    }
     feeds = Feeds(yt, account, lib, store);
     faces = Faces(yt, lib, store);
     pictures = Pictures(this.web, Directory(p.join(cache.path, 'pictures')));

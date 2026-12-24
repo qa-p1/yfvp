@@ -33,6 +33,14 @@ void main() {
         }),
       ),
     );
+    final face = await app.yt.face('UCsXVk37bltHxD1rDPwtNM8Q');
+    expect(face, contains('=s176-'));
+    final c = (await app.yt.channel('UCsXVk37bltHxD1rDPwtNM8Q')).channel;
+    final hits = await app.yt.searchIn(c, 'sun');
+    stdout.writeln('${c.name} ${c.banner?.substring(0, 40)} ${hits.videos.take(3).map((v) => v.title)}');
+    final live = await app.yt.search('live', live: true);
+    stdout.writeln(live.videos.take(4).map((v) => '${v.live} ${v.title}'));
+    expect(live.videos.where((v) => v.live), isNotEmpty);
     const v = Video(id: 'dQw4w9WgXcQ', title: 'x');
     stdout.writeln(await app.saver.offers(v));
     Future<void> play(String what) async {

@@ -66,7 +66,6 @@ class FeaturesPage extends StatelessWidget {
       [
         'Your real YouTube feed, if you sign in',
         'Only your channels, newest first, and it ends',
-        'Discover that says why',
         'Channel groups',
         'Go on where you stopped',
       ],

@@ -1,5 +1,5 @@
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yf_kit/yf_kit.dart';
 import 'package:yfvp/main.dart';
@@ -253,5 +253,120 @@ void main() {
     await t.pump();
     expect(app.ctl.failure, isNotNull);
     await stop(t);
+  });
+
+  testWidgets('the buttons leave by themselves, also when it is paused', (t) async {
+    await start(t);
+    double seen() => t
+        .widgetList<AnimatedOpacity>(find.descendant(of: find.byType(Stage), matching: find.byType(AnimatedOpacity)))
+        .last
+        .opacity;
+    app.ctl.pause();
+    await t.pump(const Duration(seconds: 4));
+    expect(seen(), 0);
+    await t.tapAt(middle(t));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(seen(), 1);
+    await t.pump(const Duration(seconds: 4));
+    expect(seen(), 0);
+    await stop(t);
+  });
+
+  testWidgets('the waiting sign goes when the video goes on', (t) async {
+    await start(t);
+    app.ctl.pause();
+    await t.pump();
+    app.ctl.play();
+    e.waiting.value = true;
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final sign = find.descendant(of: find.byType(Stage), matching: find.byType(CircularProgressIndicator));
+    expect(sign, findsOneWidget);
+    e.waiting.value = false;
+    await t.pump();
+    expect(sign, findsNothing);
+    await stop(t);
+  });
+
+  testWidgets('it grows under the finger, and falls back when the finger does not mean it', (t) async {
+    await start(t);
+    final was = t.getSize(find.byType(Stage));
+    final f = await t.startGesture(middle(t));
+    await f.moveBy(const Offset(0, -20));
+    await f.moveBy(const Offset(0, -18));
+    await t.pump();
+    expect(t.getSize(find.byType(Stage)).width, greaterThan(was.width));
+    await f.up();
+    await rest(t);
+    expect(app.ctl.full, isFalse);
+    expect(t.getSize(find.byType(Stage)), was);
+    await stop(t);
+  });
+
+  testWidgets('the way to the whole screen and back is a movement, not a jump', (t) async {
+    await start(t);
+    final page = t.getSize(find.byType(Stage)).height, sizes = <double>[];
+    await t.fling(find.byType(Stage), const Offset(0, -120), 900);
+    for (var i = 0; i < 60; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      sizes.add(t.getSize(find.byType(Stage)).height);
+    }
+    expect(app.ctl.full, isTrue);
+    expect(sizes.last, 844);
+    expect(sizes.where((h) => h > page * 1.1 && h < 800).length, greaterThan(8));
+    await t.pump(const Duration(seconds: 1));
+    await t.fling(find.byType(Stage), const Offset(0, 160), 900);
+    await rest(t);
+    expect(app.ctl.full, isFalse);
+    expect(t.getSize(find.byType(Stage)).height, page);
+    await stop(t);
+  });
+
+  testWidgets('comments come first, and a download asks before it starts', (t) async {
+    await start(t);
+    expect(find.text('Comments'), findsOneWidget);
+    double x(String s) => t.getCenter(find.text(s)).dx;
+    expect(x('Comments') < x('Next') && x('Next') < x('Parts') && x('Parts') < x('Words'), isTrue);
+    expect(find.textContaining('liked it'), findsNothing);
+    await t.tap(find.text('Download'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 600));
+    expect(app.saver.part, isEmpty);
+    expect(app.lib.saved, isEmpty);
+    expect(find.text('Only sound'), findsOneWidget);
+    Navigator.of(app.nav.currentContext!, rootNavigator: true).pop();
+    await rest(t);
+    await stop(t);
+  });
+
+  testWidgets('a tap beside the text and a scroll put the keyboard away', (t) async {
+    t.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    app = fakeApp(fakeWeb((r) => null), engine: FakeEngine());
+    app.lib
+      ..set((s) => s.welcomed = true)
+      ..searches.addAll([for (var i = 0; i < 20; i++) 'number $i']);
+    await t.pumpWidget(Yfvp(app));
+    app.tab.value = 1;
+    await rest(t);
+    final field = find.byType(EditableText).hitTestable();
+    Future<void> write() async {
+      await t.tap(field);
+      await t.pump();
+      expect(t.testTextInput.isVisible, isTrue);
+    }
+
+    await write();
+    await t.tap(find.text('Look around'));
+    await t.pump();
+    expect(t.testTextInput.isVisible, isFalse);
+    await write();
+    await t.drag(find.text('Recent'), const Offset(0, -200));
+    await t.pump();
+    expect(t.testTextInput.isVisible, isFalse);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 30));
   });
 }

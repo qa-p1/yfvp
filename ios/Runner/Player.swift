@@ -27,6 +27,7 @@ final class Player: NSObject {
   private var autoPip = true
   private var listenOnly = false
   private var pipOn = false
+  private var work = UIBackgroundTaskIdentifier.invalid
   private var info: [String: Any] = [:]
   private var artwork = ""
   private var jump = 10.0
@@ -136,6 +137,17 @@ final class Player: NSObject {
       if let to = a["to"] as? Double { slider()?.value = Float(to) }
       return result(Double(AVAudioSession.sharedInstance().outputVolume))
     case "hevc": return result(AVPlayer.isPlayable("video/mp4; codecs=\"\(a["codec"] as? String ?? "")\""))
+    case "busy":
+      // A download gets a little time after the app was left. iPhones give about half a minute.
+      UIApplication.shared.endBackgroundTask(work)
+      work = .invalid
+      if a["on"] as? Bool ?? false {
+        work = UIApplication.shared.beginBackgroundTask { [weak self] in
+          guard let self else { return }
+          UIApplication.shared.endBackgroundTask(self.work)
+          self.work = .invalid
+        }
+      }
     case "turnRest":
       turner.rest = (a["width"] as? Double).map { CGRect(x: a["x"] as? Double ?? 0, y: a["y"] as? Double ?? 0, width: $0, height: a["height"] as? Double ?? 0) }
     case "turnBegin": return turner.begin(full: a["full"] as? Bool ?? true, result)
