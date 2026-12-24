@@ -18,7 +18,10 @@ class Resolver {
   Future<Stream> resolve(String id) {
     final r = _ready[id];
     if (r != null && r.until.isAfter(DateTime.now())) return Future.value(r);
-    return _asking[id] ??= _resolve(id).whenComplete(() => _asking.remove(id));
+    return _asking[id] ??= _resolve(id).whenComplete(() {
+      // Without the braces it would wait for the removed one, which is itself.
+      _asking.remove(id);
+    });
   }
 
   /// The client whose address stopped working goes last for a while, and the address is forgotten.

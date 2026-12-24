@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Flutter
 import MediaPlayer
+import Network
 import UIKit
 
 /// Apple's own player, so the small window over other apps, AirPlay, the lock screen, headphones and the car all work the way
@@ -10,6 +11,7 @@ final class Player: NSObject {
   static let shared = Player()
 
   private let player = AVPlayer()
+  private let net = NWPathMonitor()
   private let surface = Surface()
   private var pip: AVPictureInPictureController?
   private var events: FlutterEventSink?
@@ -36,6 +38,7 @@ final class Player: NSObject {
     FlutterEventChannel(name: "yfvp/player/events", binaryMessenger: registrar.messenger()).setStreamHandler(self)
     registrar.register(SurfaceFactory(surface), withId: "yfvp/video")
 
+    net.start(queue: .global(qos: .utility))
     surface.layer.backgroundColor = UIColor.black.cgColor
     surface.playerLayer.player = player
     surface.playerLayer.videoGravity = .resizeAspect
@@ -107,6 +110,7 @@ final class Player: NSObject {
       let c = MPRemoteCommandCenter.shared()
       c.nextTrackCommand.isEnabled = a["next"] as? Bool ?? false
       c.previousTrackCommand.isEnabled = a["previous"] as? Bool ?? false
+    case "wifi": return result(!net.currentPath.isExpensive)
     case "canPip": return result(pip != nil)
     case "pip":
       guard let pip else { return result(false) }

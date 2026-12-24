@@ -265,6 +265,9 @@ class Library extends ChangeNotifier {
     save();
   }
 
+  /// The queue changed without anybody having to see it at once.
+  void setDirtyQueue() => store.write('library', toJson);
+
   void playNext(Video v) {
     queue.removeWhere((x) => x.id == v.id);
     queue.insert(0, v);

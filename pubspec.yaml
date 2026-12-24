@@ -12,6 +12,7 @@ dependencies:
     sdk: flutter
   yf_kit:
     path: packages/yf_kit
+  archive: ^4.0.7
   crypto: ^3.0.7
   file_picker: ^13.6.3
   flutter_secure_storage: ^11.2.0
