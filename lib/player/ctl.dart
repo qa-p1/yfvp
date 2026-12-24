@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -100,6 +101,9 @@ class Ctl extends ChangeNotifier {
 
   /// Where the player should have begun, until it has, and for how many seconds it has not.
   double? _from;
+
+  /// What the player had against the video while it was still being opened.
+  String? _early;
   int _still = 0;
   double _lastTold = 0;
   bool _calledIt = false;
@@ -218,14 +222,32 @@ class Ctl extends ChangeNotifier {
           );
         }
       } else {
-        final st = await resolver.resolve(v.id);
-        if (turn != _turn) return;
-        stream = st;
-        video = v = _fuller(v, st.video);
-        src = await _source(st, e, start, play);
+        Source? found;
+        Stream? spare;
+        for (var n = 0; found == null; n++) {
+          final st = await resolver.resolve(v.id);
+          if (turn != _turn) return;
+          stream = st;
+          video = v = _fuller(v, st.video);
+          if (st.hls != null) spare ??= st;
+          try {
+            found = await _source(st, e, start, play);
+          } on Failure catch (f) {
+            if (turn != _turn) return;
+            if (f.kind == Trouble.offline || st.live || e.wantsOne) rethrow;
+            // YouTube refuses this file to this client. Another one may have it, and at last there is the list of small parts.
+            resolver.refused(st);
+            if (n < 2) continue;
+            if (spare == null) rethrow;
+            stream = spare;
+            found = await _list(spare, start, play);
+          }
+        }
+        src = found;
         unawaited(_captions(turn));
       }
       if (turn != _turn) return;
+      _early = null;
       await e.open(src);
       if (turn != _turn) return;
       await e.listen(listening);
@@ -234,11 +256,13 @@ class Ctl extends ChangeNotifier {
       loading = false;
       failure = null;
       _from = stream == null ? null : start;
+      final early = _early;
       _still = 0;
       _started ??= DateTime.now();
       lib.watched(v, start, 0, quiet: false);
       unawaited(_tellSystem(v, turn));
       notifyListeners();
+      if (early != null) _broke(early);
     } on Failure catch (f) {
       if (turn != _turn) return;
       loading = false;
@@ -280,7 +304,10 @@ class Ctl extends ChangeNotifier {
       live: st.live,
     );
     final picture = pickPicture(st.formats, h, codecs: e.codecs, hdr: set.hdr);
-    if (st.live) return one(st.hls ?? (throw const Failure('This stream does not want to play.')));
+    if (st.live) {
+      if (st.hls == null) throw const Failure('This stream does not want to play.');
+      return e.wantsOne ? one(st.hls!) : _list(st, 0, play);
+    }
     if (e.wantsOne) {
       // YouTube's own list adapts to the internet, so it is the first choice. A quality chosen by hand is played exactly.
       final exact = quality != null && picture != null && rung(picture.width, picture.height) == quality;
@@ -292,19 +319,29 @@ class Ctl extends ChangeNotifier {
       return one(st.hls ?? (throw const Failure('This video does not want to play.')));
     }
     if (picture != null && sound != null) {
-      Future<String> from(Format f) async => '${await hls.feed(_feed(st, f))}';
-      if (Platform.environment.containsKey('YFVP_DIRECT'))
-        return Source(
-          url: picture.url,
-          sound: sound.url,
-          headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
-          start: start,
-          rate: speed,
-          play: play,
-        );
-      return Source(url: await from(picture), sound: await from(sound), start: start, rate: speed, play: play);
+      if (tries > 1 && st.hls != null) return _list(st, start, play);
+      final v = _feed(st, picture), a = _feed(st, sound);
+      await Future.wait([v.begin(), a.begin()]);
+      return Source(url: '${await hls.feed(v)}', sound: '${await hls.feed(a)}', start: start, rate: speed, play: play);
     }
-    return one(st.hls ?? (throw const Failure('This video does not want to play.')));
+    if (st.hls == null) throw const Failure('This video does not want to play.');
+    return _list(st, start, play);
+  }
+
+  /// YouTube's own list of small parts, for a player on a computer or Android. Live streams have nothing else.
+  Future<Source> _list(Stream st, double start, bool play) async {
+    final r = await hls.web.send('GET', Uri.parse(st.hls!), headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent});
+    if (r.statusCode != 200) throw Failure('YouTube broke it off.', why: 'list ${r.statusCode}');
+    final pick = pickHls(utf8.decode(r.bodyBytes), await _height());
+    Future<String> to(String u, {bool sound = false}) async => '${await hls.relay(u, agent: st.agent, sound: sound)}';
+    return Source(
+      url: await to(pick?.picture ?? st.hls!),
+      sound: pick?.sound == null ? null : await to(pick!.sound!, sound: true),
+      start: st.live ? 0 : start,
+      rate: speed,
+      play: play,
+      live: st.live,
+    );
   }
 
   Feed _feed(Stream st, Format f) => Feed(
@@ -773,6 +810,7 @@ class Ctl extends ChangeNotifier {
   void _broke(String why) {
     final v = video, st = stream;
     debugPrint('player: $why');
+    if (loading) _early ??= why;
     if (v == null || loading) return;
     if (v.mine || st == null) {
       failure = Failure('This file does not want to play.', why: why);

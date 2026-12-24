@@ -139,7 +139,8 @@ class MpvEngine extends Engine {
       // Every device can do this one, if it must.
       if (!own.contains('avc1')) 'avc1',
     ],
-    _ => const ['av01', 'vp9', 'vp09', 'avc1'],
+    // Every computer shows H.264 without effort. The others only exist, or only pay, above 1080.
+    _ => const ['avc1', 'vp9', 'vp09', 'av01'],
   };
   @override
   bool get wantsOne => false;

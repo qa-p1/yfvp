@@ -96,4 +96,65 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect((await get('bytes=5-9')).statusCode, 206);
   });
+
+  test('the first piece is asked for once, and a refusal is known before the player hears of the file', () async {
+    final f = Feed(fakeWeb(answer), 'https://y/v', agent: 'a');
+    await f.begin();
+    expect(f.size, all.length);
+    expect(await gather(f.read(100, all.length - 1)), all.sublist(100));
+    expect(asked.where((a) => a.contains('bytes=0-')), hasLength(1));
+    var renewed = false;
+    final no = Feed(
+      fakeWeb((r) => answer(r, old: {'/v'})),
+      'https://y/v',
+      agent: 'a',
+      renew: () async {
+        renewed = true;
+        return null;
+      },
+    );
+    await expectLater(no.begin(), throwsA(isA<Failure>()));
+    expect(renewed, isFalse);
+  });
+
+  test("one of YouTube's lists plays through this device, picture and sound", () async {
+    final d = Directory.systemTemp.createTempSync('yfvp_relay');
+    addTearDown(() => d.deleteSync(recursive: true));
+    Future<void> make(List<String> what, String name, String end) async {
+      final r = await Process.run('ffmpeg', [
+        ...['-v', 'error', '-i', 'tool/smoke.mp4', ...what, '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod'],
+        ...['-hls_segment_filename', '${d.path}/$name%d.$end', '${d.path}/$name.m3u8'],
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+
+    await make(['-map', '0:v', '-c', 'copy'], 'v', 'ts');
+    await make(['-map', '0:a', '-c', 'copy'], 'a', 'ts');
+    File('${d.path}/all.m3u8').writeAsStringSync(
+      '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="x",DEFAULT=YES,URI="a.m3u8"\n'
+      '#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="avc1.42C01E,mp4a.40.2",AUDIO="a"\nhttps://r1.googlevideo.com/v.m3u8\n',
+    );
+    final out = <String>[];
+    final hls = LocalHls(
+      fakeWeb((r) {
+        out.add('$r'.contains('googlevideo') ? r.headers['User-Agent'] ?? '' : 'elsewhere');
+        final f = File('${d.path}${r.url.path}');
+        return f.existsSync() ? http.Response.bytes(f.readAsBytesSync(), 200) : null;
+      }),
+    );
+    addTearDown(hls.close);
+    final u = await hls.relay('https://manifest.googlevideo.com/all.m3u8', agent: 'me');
+    final r = await Process.run(
+      'ffprobe',
+      ['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_type,nb_read_packets', '-of', 'csv=p=0', '$u'],
+      environment: {'no_proxy': '127.0.0.1', 'http_proxy': ''},
+    );
+    expect('${r.stdout}', allOf(contains('video,'), contains('audio,')));
+    expect(out.toSet(), {'me'});
+
+    // It goes to YouTube for the player, and nowhere else.
+    final bad = await hls.relay('https://example.com/all.m3u8');
+    final no = await HttpClient().getUrl(bad).then((q) => q.close());
+    expect(no.statusCode, 404);
+  });
 }

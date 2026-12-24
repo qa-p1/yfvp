@@ -27,8 +27,15 @@ class Feed {
 
   static final _total = RegExp(r'/(\d+)$');
 
-  Future<Uint8List> _piece(int from, int to) async {
-    for (var again = false; ; again = true) {
+  /// The first piece, kept from [begin] for the player.
+  Uint8List? _head;
+
+  /// Asks for the first piece, before a player hears of this file. YouTube refuses some files to some, and here that is known
+  /// at once and can be answered with another address.
+  Future<void> begin() async => _head = await _piece(0, first - 1, last: true);
+
+  Future<Uint8List> _piece(int from, int to, {bool last = false}) async {
+    for (var again = last; ; again = true) {
       final asked = url;
       final r = await web.send(
         'GET',
@@ -59,7 +66,11 @@ class Feed {
   /// The bytes from [from] up to and with [to]. While one piece is on its way to the player, the next one is already coming.
   Stream<Uint8List> read(int from, int to) async* {
     var piece = first, at = from;
-    final waiting = <Future<Uint8List>>[];
+    final waiting = <Future<Uint8List>>[], head = _head;
+    if (head != null && from < head.length && from <= to) {
+      at = min(head.length, to + 1);
+      yield Uint8List.sublistView(head, from, at);
+    }
     Future<Uint8List> ask() {
       final a = at, b = min(at + piece, to + 1) - 1, since = Stopwatch()..start();
       at = b + 1;
