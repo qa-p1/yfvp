@@ -199,6 +199,11 @@ class Desk extends Device {
           ..isVisibleOnAllWorkspaces = true
           ..bounds = r.toNative();
         await Future<void>.delayed(const Duration(milliseconds: 120));
+        // On Linux the window manager may give the old size back after the whole screen, later than our own.
+        for (var i = 0; i < 10 && Platform.isLinux && (w.bounds.toRect().width - r.width).abs() > 8; i++) {
+          w.bounds = r.toNative();
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
         w.aspectRatio = shape;
       } else {
         w
