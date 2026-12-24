@@ -97,6 +97,10 @@ class Ctl extends ChangeNotifier {
   final _skipped = <Part>{};
   int _turn = 0;
   int _sinceSave = 0;
+
+  /// Where the player should have begun, until it has, and for how many seconds it has not.
+  double? _from;
+  int _still = 0;
   double _lastTold = 0;
   bool _calledIt = false;
   DateTime? _started;
@@ -229,6 +233,8 @@ class Ctl extends ChangeNotifier {
       await e.volume(set.level);
       loading = false;
       failure = null;
+      _from = stream == null ? null : start;
+      _still = 0;
       _started ??= DateTime.now();
       lib.watched(v, start, 0, quiet: false);
       unawaited(_tellSystem(v, turn));
@@ -672,7 +678,20 @@ class Ctl extends ChangeNotifier {
     );
   }
 
+  /// A player that neither begins nor says why would let the circle turn for ever.
+  void _begun() {
+    final from = _from;
+    if (from == null || loading || failure != null) return;
+    if ((at - from).abs() > 0.3) {
+      _from = null;
+    } else if (playing && ++_still >= 20) {
+      _from = null;
+      _broke('nothing came in $_still seconds');
+    }
+  }
+
   void _second() {
+    _begun();
     if (sleep == Sleep.time && DateTime.now().isAfter(sleepAt!)) {
       setSleep(Sleep.off);
       pause();
