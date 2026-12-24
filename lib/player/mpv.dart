@@ -23,8 +23,10 @@ class MpvEngine extends Engine {
         if (b && _opened) onEnd?.call();
       }),
       s.error.listen((e) {
-        // mpv also tells of small things here, such as a caption it could not read.
-        if (RegExp('Failed to open|Could not open|HTTP error|loading failed', caseSensitive: false).hasMatch(e))
+        // mpv also tells of small things here: a caption it could not read, or a graphics card that does not help, after which it
+        // does the work itself.
+        if (!e.contains('codec') &&
+            RegExp('Failed to open|Failed to recognize|HTTP error|loading failed', caseSensitive: false).hasMatch(e))
           onError?.call(e);
       }),
     ];
