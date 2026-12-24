@@ -9,6 +9,7 @@ on:
     inputs:
       only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
       # The draft of a release without a tag. GitHub sets the tag when the maker publishes it.
+      mac: { description: 'the number of a run, with only = try: starts its Mac app again and again', default: '' }
       release: { description: 'like v1.0.0, to make its draft from this commit', default: '' }
 
 permissions:
@@ -125,6 +126,31 @@ jobs:
       - name: The whole screen and the small window
         timeout-minutes: 5
         run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
+
+  # Why does it stand still now and then? Not part of a build.
+  try:
+    if: ${{ inputs.only == 'try' }}
+    runs-on: macos-15-intel
+    permissions: { contents: read, actions: read }
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Again and again
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download ${{ inputs.mac }} -n macos
+          hdiutil attach -quiet -mountpoint /tmp/dmg yfvp-macos.dmg && cp -R /tmp/dmg/yfvp.app . && mkdir seen
+          for i in 1 2 3 4 5 6 7 8; do
+            python3 -u tool/smoke.py yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 50 > seen/$i.txt 2>&1 &
+            me=$!
+            sleep 20
+            if kill -0 $me 2>/dev/null; then sample yfvp 2 -file seen/$i-stack.txt > /dev/null 2>&1 || true; fi
+            wait $me && echo "$i plays" || echo "$i stands still"
+            grep "^{" seen/$i.txt || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: seen, path: seen }
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
