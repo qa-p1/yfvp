@@ -12,6 +12,7 @@ What changed in each version of yfvp, newest first.
 - **Home:** one feed.
 - **Search:** recent searches, your channels and topics before you type.
 - **Android:** picture in picture, playing on with the screen off, buttons on the lock screen and headphones, and videos that other apps share.
+- **Media keys on Windows:** play, pause and skip from the keyboard and the panel of Windows.
 - **Videos always start:** when YouTube refuses a video to the player, yfvp tries the next way at once, and never waits for ever.
 - **Computers:** a small window that stays above the others, media keys, real full screen, and files or addresses dropped on the window.
 - **One window:** opening yfvp a second time brings the first to the front, in the place and size it had.

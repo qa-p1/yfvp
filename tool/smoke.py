@@ -138,6 +138,8 @@ def once(a):
         print(r)
         if r["failure"] or r["at"] < 2 or not a.video and (r["width"] != 640 or r["height"] != 360):
             why = "the video did not play"
+        elif not r["keys"]:
+            why = "the media keys did not start"
         elif a.window:
             why = look(r)
     if why:
