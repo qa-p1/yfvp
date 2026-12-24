@@ -43,7 +43,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
 
   /// How far a finger has pulled it up to the whole screen, or down from there.
   late final _lift = AnimationController.unbounded(vsync: this, value: 0);
-  bool _turning = false;
+  bool _turning = false, _leftSideways = false;
   Rect? _rest, _told;
   double _away = 0;
   double _h = 1;
@@ -123,12 +123,18 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         _spring(_grow, _full ? 1 : 0);
         _spring(_lift, 0);
       }
+      _leftSideways = !_full && (ctl.engine?.sideways.value ?? false);
       _directions(justLeft: !_full);
       unawaited(SystemChrome.setEnabledSystemUIMode(_full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge));
     }
     if (_full && !_byTurning && !_turning && (ctl.engine?.sideways.value ?? false)) {
       // Held sideways now, so holding it upright again leads back to the page.
       _byTurning = true;
+      _directions();
+    }
+    // Left while it was held sideways: it stays on the page until the phone was upright once.
+    if (_leftSideways && !(ctl.engine?.sideways.value ?? false)) {
+      _leftSideways = false;
       _directions();
     }
     final awake = ctl.playing && ctl.shown && !ctl.listening;
@@ -144,7 +150,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     _turnTimer?.cancel();
     const up = [DeviceOrientation.portraitUp],
         side = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
-    final free = ctl.set.rotate && ctl.shown && ctl.video != null;
+    final free = ctl.set.rotate && !_leftSideways && ctl.shown && ctl.video != null;
     if (ctl.full && !_tall) {
       SystemChrome.setPreferredOrientations(_way ?? (_byTurning && ctl.set.rotate ? [...up, ...side] : side));
     } else if (free && !justLeft && !ctl.full) {
