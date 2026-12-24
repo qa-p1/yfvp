@@ -27,12 +27,18 @@ void smoke(App app) {
 
   unawaited(() async {
     await wait(800);
-    await ctl.open(Video(id: 'fsmoke', title: 'A moving picture', file: file));
-    ctl.setRepeat(true);
+    // An id in place of a file: the real way from YouTube to the picture.
+    final real = !file.contains('.');
+    final from = DateTime.now();
+    await ctl.open(
+      real ? Video(id: file, title: 'A real one') : Video(id: 'fsmoke', title: 'A moving picture', file: file),
+    );
+    if (!real) ctl.setRepeat(true);
     final until = DateTime.now().add(const Duration(seconds: 40));
     while (DateTime.now().isBefore(until) && ctl.failure == null && (ctl.at < 2 || ctl.size.isEmpty)) {
       await wait(100);
     }
+    final after = DateTime.now().difference(from).inMilliseconds;
     final r = <String, Object?>{
       'at': ctl.at,
       'length': ctl.length,
@@ -40,6 +46,7 @@ void smoke(App app) {
       'height': ctl.size.height,
       'failure': ctl.failure == null ? null : '${ctl.failure!.say} ${ctl.failure!.why}',
       'keys': app.session != null,
+      'ms': after,
     };
     if (ctl.at < 2) {
       r['playing'] = ctl.playing;

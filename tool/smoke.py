@@ -4,7 +4,7 @@
     tool/smoke.py <the app> [--picture shot.png] [--window] [--seconds 90] [--times 3]
 
 With --window it also fills the whole screen, becomes the small window that stays above the others, and comes back.
-It has a library of its own in a folder of its own, never goes out to the internet, and ends the yfvp it started.
+It has a library of its own in a folder of its own, never goes out to the internet (but for --video), and ends the yfvp it started.
 """
 
 import argparse
@@ -67,6 +67,7 @@ def main():
     a.add_argument("--picture")
     a.add_argument("--window", action="store_true", help="the first time, also try the whole screen and the small window")
     a.add_argument("--seconds", type=int, default=90)
+    a.add_argument("--video", help="the id of a real video on YouTube, in place of the small file; not every machine is let in there")
     a.add_argument("--times", type=int, default=3, help="a video that starts only most of the time shows up this way")
     a = a.parse_args()
     for _ in range(a.times):
@@ -92,7 +93,7 @@ def once(a):
     folder = tempfile.mkdtemp(prefix="yfvp-smoke-")
     out = os.path.join(folder, "result.json")
     log = os.path.join(folder, "log.txt")
-    env = dict(os.environ, YFVP_DIR=os.path.join(folder, "data"), YFVP_SMOKE=os.path.join(HERE, "smoke.mp4"), YFVP_SMOKE_OUT=out)
+    env = dict(os.environ, YFVP_DIR=os.path.join(folder, "data"), YFVP_SMOKE=a.video or os.path.join(HERE, "smoke.mp4"), YFVP_SMOKE_OUT=out)
     env["YFVP_AUDIO_OUT"] = "null"  # machines that build have no loudspeaker
     env["YFVP_MPV_LOG"] = mpv = os.path.join(folder, "mpv.txt")
     if a.window:
@@ -135,7 +136,7 @@ def once(a):
         with open(out, encoding="utf-8") as f:
             r = json.load(f)
         print(r)
-        if r["failure"] or r["at"] < 2 or r["width"] != 640 or r["height"] != 360:
+        if r["failure"] or r["at"] < 2 or not a.video and (r["width"] != 640 or r["height"] != 360):
             why = "the video did not play"
         elif a.window:
             why = look(r)

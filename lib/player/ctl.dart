@@ -19,6 +19,7 @@ import '../youtube/resolver.dart';
 import '../youtube/youtube.dart';
 import 'engine.dart';
 import '../data/saver.dart';
+import 'feed.dart';
 import 'hls.dart';
 
 /// A short note over the video: "Skipped the intro", with a way back.
@@ -284,17 +285,36 @@ class Ctl extends ChangeNotifier {
       }
       return one(st.hls ?? (throw const Failure('This video does not want to play.')));
     }
-    if (picture != null && sound != null)
-      return Source(
-        url: picture.url,
-        sound: sound.url,
-        headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
-        start: start,
-        rate: speed,
-        play: play,
-      );
+    if (picture != null && sound != null) {
+      Future<String> from(Format f) async => '${await hls.feed(_feed(st, f))}';
+      if (Platform.environment.containsKey('YFVP_DIRECT'))
+        return Source(
+          url: picture.url,
+          sound: sound.url,
+          headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
+          start: start,
+          rate: speed,
+          play: play,
+        );
+      return Source(url: await from(picture), sound: await from(sound), start: start, rate: speed, play: play);
+    }
     return one(st.hls ?? (throw const Failure('This video does not want to play.')));
   }
+
+  Feed _feed(Stream st, Format f) => Feed(
+    hls.web,
+    f.url,
+    agent: st.agent,
+    size: f.bytes,
+    mime: f.mime,
+    // The same file from the next client. It has to be the very same one, byte for byte: the player is in the middle of it.
+    renew: () async {
+      resolver.refused(st);
+      final again = await resolver.resolve(st.video.id);
+      final same = again.formats.where((x) => x.itag == f.itag && x.bytes == f.bytes && x.lang == f.lang).firstOrNull;
+      return same == null ? null : (url: same.url, agent: again.agent);
+    },
+  );
 
   Future<void> _around(Video v, int turn) async {
     if (v.mine) return;

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../core/web.dart';
 import '../youtube/models.dart';
+import 'feed.dart';
 
 /// Where one piece of a file starts, how long it is in bytes and in seconds.
 class Piece {
@@ -63,6 +64,7 @@ class LocalHls {
   final _texts = <String, String>{};
   final _files = <String, File>{};
   final _folders = <String, Directory>{};
+  final _feeds = <String, Feed>{};
   static final _dice = Random.secure();
 
   Future<String> _base() async {
@@ -101,6 +103,16 @@ class LocalHls {
       _server = null;
     }
     return _base();
+  }
+
+  /// An address on this device for a file on YouTube, for a player that would ask YouTube for all of it at once.
+  Future<Uri> feed(Feed f) async {
+    final base = await _awake(), path = '/${_key()}/f.${f.mime.contains('webm') ? 'webm' : 'mp4'}';
+    _feeds[path] = f;
+    while (_feeds.length > 8) {
+      _feeds.remove(_feeds.keys.first);
+    }
+    return Uri.parse('$base$path');
   }
 
   /// An address for a video that lies in a folder in many small pieces.
@@ -154,18 +166,22 @@ class LocalHls {
   Future<void> _serve(HttpRequest q) async {
     final r = q.response;
     try {
-      final text = _texts[q.uri.path], file = _files[q.uri.path] ?? _inFolder(q.uri.path);
+      final text = _texts[q.uri.path], file = _files[q.uri.path] ?? _inFolder(q.uri.path), feed = _feeds[q.uri.path];
       if (text != null || file != null && file.path.endsWith('.m3u8') && file.existsSync()) {
         r.headers.set('Content-Type', 'application/vnd.apple.mpegurl');
         r.write(text ?? await file!.readAsString());
-      } else if (file != null && file.existsSync()) {
-        final size = file.lengthSync();
+      } else if (feed != null || file != null && file.existsSync()) {
+        final size = await feed?.length() ?? file!.lengthSync();
         r.headers
-          ..set('Content-Type', switch (file.path.split('.').last) {
-            'ts' => 'video/mp2t',
-            'aac' => 'audio/aac',
-            _ => 'video/mp4',
-          })
+          ..set(
+            'Content-Type',
+            feed?.mime.split(';').first ??
+                switch (file!.path.split('.').last) {
+                  'ts' => 'video/mp2t',
+                  'aac' => 'audio/aac',
+                  _ => 'video/mp4',
+                },
+          )
           ..set('Accept-Ranges', 'bytes');
         final m = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(q.headers.value('range') ?? '');
         var a = 0, b = size - 1;
@@ -181,7 +197,8 @@ class LocalHls {
           r.headers.set('Content-Range', 'bytes $a-$b/$size');
         }
         r.contentLength = b - a + 1;
-        if (q.method != 'HEAD') await r.addStream(file.openRead(a, b + 1));
+        r.bufferOutput = false;
+        if (q.method != 'HEAD') await r.addStream(feed?.read(a, b) ?? file!.openRead(a, b + 1));
       } else {
         r.statusCode = 404;
       }

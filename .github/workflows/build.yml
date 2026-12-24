@@ -10,6 +10,7 @@ on:
       only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
       # The draft of a release without a tag. GitHub sets the tag when the maker publishes it.
       mac: { description: 'how many times the Mac app is started to find what stands still now and then', default: '' }
+      video: { description: 'with only = windows: the id of a real video that yfvp should also play there', default: '' }
       release: { description: 'like v1.0.0, to make its draft from this commit', default: '' }
 
 permissions:
@@ -166,6 +167,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test
         run: python tool/smoke.py build/windows/x64/runner/Release/yfvp.exe --window --picture smoke-windows.png
+      - name: A real video
+        if: ${{ inputs.video != '' }}
+        timeout-minutes: 8
+        env: { VIDEO: '${{ inputs.video }}', APP: build/windows/x64/runner/Release/yfvp.exe }
+        run: |
+          echo "== asked for all at once"
+          YFVP_DIRECT=1 python tool/smoke.py $APP --times 1 --seconds 80 --video "$VIDEO" --picture smoke-windows-direct.png || true
+          echo "== in pieces"
+          python tool/smoke.py $APP --times 2 --seconds 80 --video "$VIDEO" --picture smoke-windows-real.png || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-windows, path: 'smoke-windows*', if-no-files-found: ignore }
