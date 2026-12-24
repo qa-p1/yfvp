@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/net_log.dart';
 import '../core/store.dart';
 import '../core/web.dart';
+import '../data/faces.dart';
 import '../data/feed.dart';
 import '../data/library.dart';
 import '../data/rules.dart';
@@ -43,8 +44,16 @@ class App {
     resolver = Resolver(tube);
     account = Account(tube, read: readKey ?? _readKey, write: writeKey ?? _writeKey);
     hls = LocalHls(this.web);
-    saver = Saver(this.web, resolver, lib, Directory(p.join(data.path, 'videos')))..findAgain();
+    saver = Saver(
+      this.web,
+      resolver,
+      lib,
+      Directory(p.join(data.path, 'videos')),
+      codecs: () => ctl.engine?.codecs ?? (onApple ? const ['avc1'] : const ['avc1', 'av01']),
+      say: (t, {action, run}) => ctl.say(t, action: action, run: run),
+    )..findAgain();
     feeds = Feeds(yt, account, lib, store);
+    faces = Faces(yt, lib, store);
     pictures = Pictures(this.web, Directory(p.join(cache.path, 'pictures')));
     ctl = Ctl(
       yt: yt,
@@ -53,6 +62,7 @@ class App {
       rules: rules,
       web: this.web,
       hls: hls,
+      saver: saver,
       account: account,
       makeEngine: engine ?? _engine,
     );
@@ -81,6 +91,7 @@ class App {
   late final LocalHls hls;
   late final Saver saver;
   late final Feeds feeds;
+  late final Faces faces;
   late final Pictures pictures;
   late final Ctl ctl;
   final nav = GlobalKey<NavigatorState>();
@@ -90,6 +101,9 @@ class App {
 
   /// Which of the five main pages is open.
   final tab = ValueNotifier<int>(0);
+
+  /// The icon of the page that is open already was tapped again.
+  final again = ValueNotifier<int>(0);
   final search = ValueNotifier<String>('');
 
   NetLog get log => web.log;

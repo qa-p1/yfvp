@@ -7,30 +7,50 @@ import '../data/library.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
 import '../ui/menu.dart';
+import '../ui/pieces.dart';
 import '../ui/sheets.dart';
 import '../youtube/models.dart';
 
-/// Room for the bar at the bottom and the small player over it.
-double bottomRoom(BuildContext context) => context.yfWide ? 110 : 176 + MediaQuery.viewPaddingOf(context).bottom;
-
 class ListCard extends StatelessWidget {
-  const ListCard(this.l, {super.key});
+  const ListCard(this.l, {super.key, this.inChannel = false});
   final ListInfo l;
+  final bool inChannel;
   @override
   Widget build(BuildContext context) {
     final p = context.yf;
-    return YfCard(
+    return YfPress(
       onTap: () => openPage(context, PlaylistPage.youtube(l.id, l.title)),
-      padding: const EdgeInsets.all(12),
+      radius: 14,
       child: Row(
         spacing: 12,
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: SizedBox(
-              width: 112,
-              height: 63,
-              child: Pic(l.picture == null ? null : 'https://i.ytimg.com/vi/${l.picture}/mqdefault.jpg'),
+              width: 148,
+              height: 83,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Pic(l.picture == null ? null : 'https://i.ytimg.com/vi/${l.picture}/mqdefault.jpg'),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      width: 50,
+                      color: const Color(0xB30B0C0D),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 2,
+                        children: [
+                          const Icon(Ph.playlist, size: 20, color: Colors.white),
+                          if (l.count != null)
+                            Text('${l.count}', style: YfType.numberSmall.copyWith(color: Colors.white)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(
@@ -45,7 +65,10 @@ class ListCard extends StatelessWidget {
                   style: YfType.strong.copyWith(color: p.ink),
                 ),
                 Text(
-                  [if (l.channel.isNotEmpty) l.channel, if (l.count != null) '${l.count} videos'].join(', '),
+                  [
+                    if (l.channel.isNotEmpty && !inChannel) l.channel,
+                    if (l.count != null) '${l.count} videos',
+                  ].join(', '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: YfType.caption.copyWith(color: p.inkSoft),
@@ -53,7 +76,6 @@ class ListCard extends StatelessWidget {
               ],
             ),
           ),
-          Icon(Ph.caretRight, size: 17, color: p.inkFaint),
         ],
       ),
     );
@@ -109,166 +131,114 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (mounted) setState(() => _busy = false);
   }
 
-  void _play(List<Video> v, {bool mixed = false}) {
-    if (v.isEmpty) return;
-    final app = context.app, l = [...v];
-    if (mixed) l.shuffle();
-    app.lib.queue
-      ..clear()
-      ..addAll(l.skip(1));
-    app.lib.save();
-    app.ctl.open(l.first);
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app, lib = app.lib, mine = widget.mine;
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: ListenableBuilder(
-          listenable: lib,
-          builder: (context, _) {
-            final v = mine?.videos ?? _videos;
-            final secs = v.fold(0, (a, x) => a + (x.seconds ?? 0));
-            return NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.metrics.extentAfter < 900 && _next != null && !_busy && _failure == null) _load();
-                return false;
-              },
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: CustomScrollView(
-                    slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(20, 6, 20, bottomRoom(context)),
-                        sliver: SliverMainAxisGroup(
-                          slivers: [
-                            SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                spacing: 12,
-                                children: [
-                                  YfTopBar(
-                                    title: '',
-                                    actions: [
-                                      if (mine != null)
-                                        YfIconButton(
-                                          icon: Ph.trash,
-                                          label: 'Delete this playlist',
-                                          onTap: () async {
-                                            if (!await ask(
-                                              context,
-                                              title: 'Delete “${mine.name}”?',
-                                              text: 'The videos themselves stay where they are.',
-                                              yes: 'Delete',
-                                            ))
-                                              return;
-                                            lib.lists.remove(mine);
-                                            lib.save();
-                                            if (context.mounted) Navigator.pop(context);
-                                          },
-                                        ),
-                                    ],
-                                  ),
-                                  Text(
-                                    mine?.name ?? _title ?? widget.title ?? '',
-                                    style: YfType.headline.copyWith(color: p.ink),
-                                  ),
-                                  Text(
-                                    '${v.length}${_next != null ? ' and more' : ''} videos${secs > 0 ? ', ${longTime(secs)}' : ''}',
-                                    style: YfType.caption.copyWith(color: p.inkSoft),
-                                  ),
-                                  if (v.isNotEmpty)
-                                    Row(
-                                      spacing: 8,
-                                      children: [
-                                        Expanded(
-                                          child: YfPrimaryButton(
-                                            label: 'Play',
-                                            icon: PhFill.play,
-                                            onTap: () => _play(v),
-                                          ),
-                                        ),
-                                        YfQuietButton(
-                                          label: 'Mixed',
-                                          icon: Ph.shuffle,
-                                          expand: false,
-                                          onPage: true,
-                                          onTap: () => _play(v, mixed: true),
-                                        ),
-                                      ],
-                                    ),
-                                  if (mine == null && v.isNotEmpty)
-                                    TextLink(
-                                      'Keep it in my library',
-                                      onTap: () {
-                                        lib.lists.insert(0, Playlist('y${widget.id}', _title ?? 'Playlist', [...v]));
-                                        lib.save();
-                                        app.ctl.say('It is under Library, Playlists.');
-                                      },
-                                    ),
-                                  const SizedBox(),
-                                ],
-                              ),
-                            ),
-                            if (mine != null)
-                              SliverReorderableList(
-                                itemCount: v.length,
-                                onReorderItem: (a, b) {
-                                  v.insert(b, v.removeAt(a));
-                                  lib.save();
-                                },
-                                itemBuilder: (_, i) => ReorderableDelayedDragStartListener(
-                                  key: ValueKey(v[i].id),
-                                  index: i,
-                                  child: Material(
-                                    color: p.bg,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 6),
-                                      child: VideoRow(
-                                        v[i],
-                                        trailing: YfIconButton(
-                                          icon: Ph.x,
-                                          label: 'Take out',
-                                          onTap: () => lib.inList(mine, v[i], false),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              )
-                            else
-                              SliverList.separated(
-                                itemCount: v.length,
-                                itemBuilder: (_, i) => VideoRow(v[i]),
-                                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                              ),
-                            SliverToBoxAdapter(
-                              child: _failure != null
-                                  ? TroubleCard(_failure!, again: _load)
-                                  : _busy
-                                  ? const Waiting()
-                                  : v.isEmpty
-                                  ? const YfEmpty(
-                                      icon: Ph.playlist,
-                                      title: 'Nothing in here yet.',
-                                      detail: 'Hold any video and choose “Put in a playlist”.',
-                                    )
-                                  : const SizedBox(),
-                            ),
-                          ],
-                        ),
+    return ListenableBuilder(
+      listenable: lib,
+      builder: (context, _) {
+        final v = mine?.videos ?? _videos;
+        final secs = v.fold(0, (a, x) => a + (x.seconds ?? 0));
+        return ShelfPage(
+          title: '',
+          glow: v.firstOrNull?.thumb,
+          onEnd: () => _next != null && !_busy && _failure == null ? _load() : null,
+          actions: [
+            if (mine != null)
+              YfIconButton(
+                icon: Ph.trash,
+                label: 'Delete this playlist',
+                onTap: () async {
+                  if (!await ask(
+                    context,
+                    title: 'Delete “${mine.name}”?',
+                    text: 'The videos themselves stay where they are.',
+                    yes: 'Delete',
+                  ))
+                    return;
+                  lib.lists.remove(mine);
+                  lib.save();
+                  if (context.mounted) Navigator.pop(context);
+                },
+              )
+            else if (v.isNotEmpty)
+              YfIconButton(
+                icon: Ph.plus,
+                label: 'Keep it in my library',
+                onTap: () {
+                  lib.lists.insert(0, Playlist('y${widget.id}', _title ?? 'Playlist', [...v]));
+                  lib.save();
+                  app.ctl.say('It is in your library now.');
+                },
+              ),
+          ],
+          slivers: [
+            SliverToBoxAdapter(
+              child: CoverHead(
+                title: mine?.name ?? _title ?? widget.title ?? '',
+                facts: v.isEmpty
+                    ? (mine == null ? '' : 'Empty')
+                    : '${v.length}${_next != null ? ' and more' : ''} ${v.length == 1 ? 'video' : 'videos'}${secs > 0 ? ', ${longTime(secs)}' : ''}',
+                videos: v,
+              ),
+            ),
+            if (mine != null)
+              SliverReorderableList(
+                itemCount: v.length,
+                onReorderItem: (a, b) {
+                  v.insert(b, v.removeAt(a));
+                  lib.save();
+                },
+                itemBuilder: (_, i) => ReorderableDelayedDragStartListener(
+                  key: ValueKey(v[i].id),
+                  index: i,
+                  child: Material(
+                    color: p.bg,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      child: SwipeAway(
+                        id: v[i].id,
+                        label: 'Take out',
+                        onGone: () {
+                          final gone = v[i];
+                          lib.inList(mine, gone, false);
+                          app.ctl.say(
+                            'Taken out.',
+                            action: 'Undo',
+                            run: () {
+                              mine.videos.insert(i.clamp(0, mine.videos.length), gone);
+                              lib.save();
+                            },
+                          );
+                        },
+                        child: VideoRow(v[i]),
                       ),
-                    ],
+                    ),
                   ),
                 ),
+              )
+            else
+              SliverList.separated(
+                itemCount: v.length,
+                itemBuilder: (_, i) => VideoRow(v[i]),
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
               ),
-            );
-          },
-        ),
-      ),
+            SliverToBoxAdapter(
+              child: _failure != null
+                  ? TroubleCard(_failure!, again: _load)
+                  : _busy
+                  ? const Waiting()
+                  : v.isEmpty
+                  ? const YfEmpty(
+                      icon: Ph.playlist,
+                      title: 'Nothing in here yet.',
+                      detail: 'Hold any video and choose “Put in a playlist”.',
+                    )
+                  : const SizedBox(),
+            ),
+          ],
+        );
+      },
     );
   }
 }

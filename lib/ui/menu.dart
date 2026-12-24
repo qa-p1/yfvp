@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:yf_kit/yf_kit.dart';
 
 import '../core/say.dart';
 import '../pages/channel.dart';
+import '../pages/filters.dart' show NewGroup;
 import '../youtube/models.dart';
 import 'app.dart';
 import 'bits.dart';
+import 'download.dart';
 import 'sheets.dart';
 
 void openChannel(BuildContext context, String id, {String? name, String? avatar}) {
@@ -99,12 +103,11 @@ Future<void> showVideoMenu(BuildContext context, Video v) {
             if (!v.mine)
               YfRow(
                 icon: Ph.downloadSimple,
-                title: saved ? 'Delete from this device' : 'Save on this device',
-                detail: saved ? size(lib.saved[v.id]!.bytes) : 'Plays without internet',
-                onTap: () => go(
-                  () => saved ? app.saver.remove(v.id) : app.saver.save(v, lib.settings.quality),
-                  saved ? null : 'Saving. You find it in your library.',
-                ),
+                title: saved ? 'Downloaded' : 'Download',
+                detail: saved
+                    ? '${savedAs(lib.saved[v.id]!)}, ${size(lib.saved[v.id]!.bytes)}'
+                    : 'Choose the quality, or only sound',
+                onTap: () => go(() => showDownload(context, v)),
               ),
             if (!v.mine) YfRow(icon: Ph.shareNetwork, title: 'Share', onTap: () => go(() => shareVideo(context, v))),
           ]),
@@ -163,7 +166,8 @@ Future<void> showPlaylists(BuildContext context, Video v) {
 }
 
 class NewList extends StatefulWidget {
-  const NewList({super.key, required this.onNamed});
+  const NewList({super.key, required this.onNamed, this.focus = false});
+  final bool focus;
   final ValueChanged<String> onNamed;
   @override
   State<NewList> createState() => _NewListState();
@@ -188,10 +192,123 @@ class _NewListState extends State<NewList> {
   @override
   Widget build(BuildContext context) => YfField(
     controller: _c,
+    autofocus: widget.focus,
     hint: 'Name of a new playlist',
     icon: Ph.plus,
     onPage: true,
     onSubmitted: (_) => _go(),
     trailing: YfIconButton(icon: Ph.check, label: 'Make it', onTap: _go),
+  );
+}
+
+/// Everything that can be done with a channel.
+Future<void> showChannelMenu(BuildContext context, Channel c) {
+  final app = context.app, lib = app.lib;
+  return openSheet<void>(
+    context,
+    builder: (sheet) {
+      final p = sheet.yf, on = lib.isFollowing(c.id), hidden = lib.blocked.any((x) => x.id == c.id);
+      void go(void Function() f) {
+        Navigator.pop(sheet);
+        f();
+      }
+
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Row(
+            spacing: 12,
+            children: [
+              Avatar(name: c.name, url: c.avatar, id: c.id, size: 48),
+              Expanded(
+                child: Text(c.name, style: YfType.heading.copyWith(color: p.ink)),
+              ),
+            ],
+          ),
+          YfCard.rows([
+            YfRow(
+              icon: on ? Ph.userMinus : Ph.userPlus,
+              title: on ? 'Stop following' : 'Follow',
+              onTap: () => go(() {
+                followChannel(app, c, !on);
+                if (on)
+                  app.ctl.say(
+                    'You no longer follow ${c.name}.',
+                    action: 'Undo',
+                    run: () => followChannel(app, c, true),
+                  );
+              }),
+            ),
+            if (on)
+              YfRow(
+                icon: Ph.folderPlus,
+                title: 'Groups',
+                detail: lib.groups.where((g) => g.channels.contains(c.id)).map((g) => g.name).join(', '),
+                onTap: () => go(() => showGroups(context, c.id)),
+              ),
+            YfRow(
+              icon: Ph.shareNetwork,
+              title: 'Share',
+              onTap: () => go(
+                () => SharePlus.instance.share(ShareParams(text: '${c.name}\nhttps://www.youtube.com/channel/${c.id}')),
+              ),
+            ),
+            YfRow(
+              icon: hidden ? Ph.eye : Ph.eyeSlash,
+              title: hidden ? 'Show this channel again' : 'Never show this channel',
+              onTap: () => go(() {
+                lib.block(c, !hidden);
+                if (!hidden) app.ctl.say('${c.name} is gone.', action: 'Undo', run: () => lib.block(c, false));
+              }),
+            ),
+          ]),
+        ],
+      );
+    },
+  );
+}
+
+/// Here, and on YouTube too when the person wants that.
+void followChannel(App app, Channel c, bool on) {
+  app.lib.follow(c, on);
+  if (!app.account.signedIn || !app.lib.settings.actAsMe) return;
+  unawaited(app.account.follow(c.id, on).catchError((Object e) => app.ctl.say('YouTube was not told: $e')));
+}
+
+/// Which of the person's groups this channel is in.
+Future<void> showGroups(BuildContext context, String id) {
+  final lib = context.app.lib;
+  return openSheet<void>(
+    context,
+    builder: (sheet) => ListenableBuilder(
+      listenable: lib,
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          Text('Groups', style: YfType.heading.copyWith(color: context.yf.ink)),
+          Text('They stand as buttons over your channels.', style: YfType.body.copyWith(color: context.yf.inkSoft)),
+          if (lib.groups.isNotEmpty)
+            YfCard.rows([
+              for (final g in lib.groups)
+                YfSwitchRow(
+                  icon: Ph.folder,
+                  title: g.name,
+                  detail: '${g.channels.length} channels',
+                  value: g.channels.contains(id),
+                  onChanged: (on) {
+                    on ? g.channels.add(id) : g.channels.remove(id);
+                    if (g.channels.isEmpty) lib.groups.remove(g);
+                    lib.save();
+                  },
+                ),
+            ]),
+          NewGroup(id),
+        ],
+      ),
+    ),
   );
 }

@@ -41,6 +41,7 @@ class AppleEngine extends Engine {
     if (e['waiting'] case final bool b) waiting.value = b;
     if (e['pip'] case final bool b) small.value = b;
     if (e['tv'] case final bool b) onTv.value = b;
+    if (e['sideways'] case final bool b) sideways.value = b;
     if (e['ended'] == true) onEnd?.call();
     if (e['error'] case final String s) onError?.call(s);
     if (e['do'] case final String s) onAsk?.call(Ask.values.byName(s), n('to') ?? 0);
@@ -120,6 +121,18 @@ class AppleEngine extends Engine {
   Future<double?> brightness([double? to]) => _tell<double>('brightness', {'to': ?to});
   @override
   Future<double?> loudness([double? to]) => _tell<double>('loudness', {'to': ?to});
+
+  @override
+  bool get canTurn => !small.value && !onTv.value;
+  @override
+  Future<void> turnRest(Rect? rest) => _tell(
+    'turnRest',
+    rest == null ? null : {'x': rest.left, 'y': rest.top, 'width': rest.width, 'height': rest.height},
+  );
+  @override
+  Future<String?> turnBegin({required bool full}) => _tell<String>('turnBegin', {'full': full});
+  @override
+  Future<void> turnEnd() => _tell('turnEnd');
 
   @override
   Widget view() => const UiKitView(viewType: 'yfvp/video', hitTestBehavior: PlatformViewHitTestBehavior.transparent);

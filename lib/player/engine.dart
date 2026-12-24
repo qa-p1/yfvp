@@ -83,6 +83,22 @@ abstract class Engine {
   Future<double?> brightness([double? to]) async => null;
   Future<double?> loudness([double? to]) async => null;
 
+  /// The person holds the device sideways, whatever the screen shows.
+  final sideways = ValueNotifier<bool>(false);
+
+  /// True when the system can carry the picture from the page to the whole screen and back while the screen turns.
+  bool get canTurn => false;
+
+  /// Where the picture stands on the page, or null when the page is not open.
+  Future<void> turnRest(Rect? rest) async {}
+
+  /// To the whole screen: flies there, and comes back when it has arrived. To the page: only takes hold of the picture.
+  /// Answers which way the screen has to turn, or null when it could not.
+  Future<String?> turnBegin({required bool full}) async => null;
+
+  /// The page has its new shape. The picture goes to its place there.
+  Future<void> turnEnd() async {}
+
   /// Kinds of pictures this device plays, best first.
   List<String> get codecs;
 

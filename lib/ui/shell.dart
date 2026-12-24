@@ -19,6 +19,7 @@ import '../player/ctl.dart';
 import 'app.dart';
 import 'bits.dart';
 import 'glow.dart';
+import 'keyboard_away.dart';
 import 'menu.dart';
 import 'sheets.dart';
 import 'stage.dart';
@@ -35,6 +36,15 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   late final _open = AnimationController(vsync: this, duration: YfMotion.standard, value: 0);
   final _stage = GlobalKey(), _pic = GlobalKey();
   final _search = FocusNode(), _keys = FocusNode();
+  final _pages = KeyboardAwayOnPages();
+
+  /// 1: the video fills the screen. 0: it stands on its page.
+  late final _grow = AnimationController(vsync: this, value: 0);
+
+  /// How far a finger has pulled it up to the whole screen, or down from there.
+  late final _lift = AnimationController.unbounded(vsync: this, value: 0);
+  bool _turning = false;
+  Rect? _rest, _told;
   double _away = 0;
   double _h = 1;
   bool _shown = false, _full = false, _dragging = false, _awake = false, _byTurning = false;
@@ -54,6 +64,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       if (!mounted) return;
       ctl.addListener(_changed);
       _directions();
+      app.saver.goOn();
     });
   }
 
@@ -62,6 +73,8 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     WidgetsBinding.instance.removeObserver(this);
     _turnTimer?.cancel();
     _open.dispose();
+    _grow.dispose();
+    _lift.dispose();
     _search.dispose();
     _keys.dispose();
     super.dispose();
@@ -70,13 +83,14 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused || s == AppLifecycleState.inactive) unawaited(app.store.flush());
+    if (s == AppLifecycleState.resumed) app.saver.goOn();
   }
 
   @override
   void didChangeMetrics() {
     // The phone was turned: the whole screen, or back from it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_phone || !ctl.shown || ctl.video == null) return;
+      if (!mounted || !_phone || _turning || !ctl.shown || ctl.video == null) return;
       final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
       if (wide && !ctl.full) {
         _byTurning = true;
@@ -102,8 +116,20 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     }
     if (ctl.full != _full) {
       _full = ctl.full;
+      if (_turning || _byTurning || context.yfCalm) {
+        _grow.value = _full ? 1 : 0;
+        _lift.value = 0;
+      } else {
+        _spring(_grow, _full ? 1 : 0);
+        _spring(_lift, 0);
+      }
       _directions(justLeft: !_full);
       unawaited(SystemChrome.setEnabledSystemUIMode(_full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge));
+    }
+    if (_full && !_byTurning && !_turning && (ctl.engine?.sideways.value ?? false)) {
+      // Held sideways now, so holding it upright again leads back to the page.
+      _byTurning = true;
+      _directions();
     }
     final awake = ctl.playing && ctl.shown && !ctl.listening;
     if (awake != _awake) {
@@ -120,7 +146,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         side = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
     final free = ctl.set.rotate && ctl.shown && ctl.video != null;
     if (ctl.full && !_tall) {
-      SystemChrome.setPreferredOrientations(_byTurning ? [...up, ...side] : side);
+      SystemChrome.setPreferredOrientations(_way ?? (_byTurning && ctl.set.rotate ? [...up, ...side] : side));
     } else if (free && !justLeft && !ctl.full) {
       SystemChrome.setPreferredOrientations([...up, ...side]);
     } else {
@@ -131,9 +157,75 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     }
   }
 
-  void _toggleFull() {
+  /// The one way the screen has to turn, while the picture flies there.
+  List<DeviceOrientation>? _way;
+
+  Future<void> _toggleFull() async {
+    if (_turning) return;
+    final e = ctl.engine, on = !ctl.full;
+    if (!_phone || _tall || context.yfCalm || e == null || !e.canTurn) {
+      _byTurning = false;
+      ctl.setFull(on);
+      return;
+    }
+    // An iPhone turns its whole screen, and an app that draws itself jumps while it does. So the picture is lifted out of the
+    // page, moves by itself, and is put back when everything below it has its new shape.
+    _turning = true;
+    final way = await e.turnBegin(full: on).catchError((_) => null);
+    if (!mounted) return;
     _byTurning = false;
-    ctl.setFull(!ctl.full);
+    _way = on && way != null
+        ? [way == 'left' ? DeviceOrientation.landscapeLeft : DeviceOrientation.landscapeRight]
+        : null;
+    ctl.setFull(on);
+    final until = DateTime.now().add(const Duration(milliseconds: 900));
+    while (mounted &&
+        (MediaQuery.orientationOf(context) == Orientation.landscape) != on &&
+        DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (!mounted) return;
+    setState(() {});
+    // Two more pictures, so that the new shape is really on the screen.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    setState(() {});
+    await WidgetsBinding.instance.endOfFrame;
+    await e.turnEnd().catchError((_) {});
+    _turning = false;
+    _way = null;
+    if (mounted) _directions(justLeft: !on);
+  }
+
+  void _spring(AnimationController c, double to, [double speed = 0]) => c.animateWith(
+    SpringSimulation(
+      const SpringDescription(mass: 1, stiffness: 300, damping: 31),
+      c.value,
+      to,
+      speed,
+      snapToEnd: true,
+      tolerance: Tolerance(distance: to == 0 && c == _lift ? 0.5 : 0.001, velocity: 0.01),
+    ),
+  );
+
+  void _lifted(double dy) => _lift.value = dy;
+
+  void _liftEnd(double way, double speed) {
+    if (ctl.full ? way > 60 || speed > 600 : way < -46 || speed < -600) {
+      _toggleFull();
+    } else {
+      _spring(_lift, 0);
+    }
+  }
+
+  /// The system has to know where the picture stands, for when the phone itself is turned.
+  void _tellRest() {
+    final e = ctl.engine;
+    if (e == null || !e.canTurn && _told == null) return;
+    final r = ctl.shown && ctl.video != null && _phone && !_tall ? _rest : null;
+    if (r == _told) return;
+    _told = r;
+    unawaited(e.turnRest(r).catchError((_) {}));
   }
 
   void _settle(double to, [double speed = 0]) {
@@ -257,7 +349,8 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
 
   void _tab(int i) {
     final nav = app.nav.currentState;
-    if (app.tab.value == i && i == 1 && !(nav?.canPop() ?? false)) _search.requestFocus();
+    if (_search.hasFocus) _search.unfocus();
+    if (app.tab.value == i && !ctl.shown && !(nav?.canPop() ?? false)) app.again.value++;
     nav?.popUntil((r) => r.isFirst);
     ctl.show(false);
     app.tab.value = i;
@@ -297,6 +390,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                 builder: (context, tab, _) => NavigatorPopHandler(
                   child: Navigator(
                     key: app.nav,
+                    observers: [_pages],
                     onGenerateRoute: (_) => MaterialPageRoute<void>(
                       builder: (_) => ValueListenableBuilder(
                         valueListenable: app.tab,
@@ -336,6 +430,26 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                           )
                         : pages,
                   ),
+                  // What scrolls under the bar gets quieter, so that the bar stays easy to read.
+                  if (!wide)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: barBottom + 58 + (ctl.video != null ? 110 : 44),
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0, 0.55, 1],
+                              colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: 0.82), p.bg],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (!wide)
                     AnimatedBuilder(
                       animation: _open,
@@ -378,9 +492,21 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       min<double>(roomW * 9 / 21, s.height * 0.5),
       wide ? s.height * 0.68 : s.height * 0.56,
     );
-    final big = full
-        ? Offset.zero & s
-        : Rect.fromLTWH(left + (wide ? 14 : 0), top, roomW, wide ? min<double>(roomH, roomW * 9 / 16) : roomH);
+    final page = Rect.fromLTWH(left + (wide ? 14 : 0), top, roomW, wide ? min<double>(roomH, roomW * 9 / 16) : roomH);
+    if (s.height > s.width) _rest = page;
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _tellRest() : null);
+    Rect big() {
+      final r = Rect.lerp(page, Offset.zero & s, _grow.value)!, dy = _lift.value;
+      if (dy == 0) return r;
+      // Up from the page it grows, down from the whole screen it shrinks, and it always stays under the finger.
+      final k = (dy.abs() / (s.height * 0.45)).clamp(0.0, 1.0), scale = dy < 0 ? 1 + k * 0.16 : 1 - k * 0.34;
+      return Rect.fromCenter(
+        center: r.center + Offset(0, dy * (dy < 0 ? 0.35 : 0.6)),
+        width: r.width * scale,
+        height: r.height * scale,
+      );
+    }
+
     final bar = wide
         ? Rect.fromLTWH(s.width - 360, s.height - 86, 340, 66)
         : Rect.fromLTWH(14, s.height - barBottom - 58 - 74, s.width - 28, 66);
@@ -388,18 +514,21 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     return [
       // The page behind and below the video.
       AnimatedBuilder(
-        animation: _open,
+        animation: Listenable.merge([_open, _lift, _grow]),
         builder: (context, child) {
-          final t = _open.value;
+          final t = _open.value, up = ctl.full ? 0.0 : (-_lift.value / (s.height * 0.3)).clamp(0.0, 1.0);
           if (t < 0.01 && !ctl.shown) return const SizedBox();
           return Positioned(
             left: left,
             right: 0,
-            top: (1 - t) * s.height * 0.5,
+            top: (1 - t) * s.height * 0.5 + up * 70,
             height: s.height,
             child: IgnorePointer(
               ignoring: t < 0.9,
-              child: Opacity(opacity: Curves.easeOut.transform(((t - 0.25) / 0.75).clamp(0, 1)), child: child),
+              child: Opacity(
+                opacity: Curves.easeOut.transform(((t - 0.25) / 0.75).clamp(0, 1)) * (1 - up * 0.75),
+                child: child,
+              ),
             ),
           );
         },
@@ -412,7 +541,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                 Positioned(
                   left: 0,
                   right: side + 14,
-                  top: big.bottom,
+                  top: page.bottom,
                   bottom: 0,
                   child: Glow.through(context, on: glow, child: const WatchBody(only: true)),
                 ),
@@ -425,12 +554,23 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                 ),
               ] else
                 Positioned.fill(
-                  top: big.bottom,
+                  top: page.bottom,
                   child: Glow.through(context, on: glow, child: const WatchBody()),
                 ),
             ],
           ),
         ),
+      ),
+      // Behind the whole screen there is nothing but black.
+      AnimatedBuilder(
+        animation: _grow,
+        builder: (_, _) => _grow.value < 0.01
+            ? const SizedBox()
+            : Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(color: Colors.black.withValues(alpha: _grow.value.clamp(0, 1))),
+                ),
+              ),
       ),
       // The small bar. It follows the finger to the side, and goes when it is far enough.
       AnimatedBuilder(
@@ -466,10 +606,10 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         ),
       ),
       AnimatedBuilder(
-        animation: _open,
+        animation: Listenable.merge([_open, _grow, _lift]),
         builder: (context, child) {
           final t = full ? 1.0 : _open.value;
-          final r = Rect.lerp(small, big, t)!;
+          final r = Rect.lerp(small, big(), t)!;
           return Positioned.fromRect(
             rect: t < 0.02 ? r.shift(Offset(_away, 0)) : r,
             child: IgnorePointer(
@@ -477,7 +617,9 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
               child: Opacity(
                 opacity: t < 0.02 ? (1 - _away.abs() / s.width).clamp(0, 1) : 1,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(full ? 0 : lerpDouble(14, wide ? YfRadii.card : 0, t)!),
+                  borderRadius: BorderRadius.circular(
+                    lerpDouble(14, wide ? YfRadii.card * (1 - _grow.value).clamp(0, 1) : 0, t)!,
+                  ),
                   child: child,
                 ),
               ),
@@ -491,6 +633,8 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
           wide: wide,
           onDrag: _drag,
           onDragEnd: _dragEnd,
+          onLift: _lifted,
+          onLiftEnd: _liftEnd,
           onFull: _toggleFull,
           onSmall: () => ctl.show(false),
         ),

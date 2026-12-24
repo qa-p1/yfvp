@@ -32,15 +32,26 @@ class Pic extends StatelessWidget {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar({super.key, required this.name, this.url, this.size = 40});
+  const Avatar({super.key, required this.name, this.url, this.id, this.size = 40});
   final String name;
   final String? url;
+
+  /// Of the channel. With it the picture is found when the list did not bring one.
+  final String? id;
   final double size;
 
   @override
   Widget build(BuildContext context) {
     final p = context.yf;
     final letter = name.isEmpty ? '?' : name.characters.first.toUpperCase();
+    final face = url;
+    if (face == null && id != null && id!.isNotEmpty) {
+      final faces = context.app.faces;
+      return ListenableBuilder(
+        listenable: faces,
+        builder: (_, _) => Avatar(name: name, url: faces.of(id!), size: size),
+      );
+    }
     return ClipOval(
       child: SizedBox.square(
         dimension: size,
@@ -165,9 +176,8 @@ String factsOf(Video v, {bool channel = true}) => [
 
 /// One video in a feed.
 class VideoCard extends StatelessWidget {
-  const VideoCard(this.v, {super.key, this.why, this.inChannel = false});
+  const VideoCard(this.v, {super.key, this.inChannel = false});
   final Video v;
-  final String? why;
   final bool inChannel;
 
   @override
@@ -196,7 +206,7 @@ class VideoCard extends StatelessWidget {
                     : () => openChannel(context, v.channelId!, name: v.channel, avatar: v.avatar),
                 child: Padding(
                   padding: const EdgeInsets.only(right: 10, top: 1),
-                  child: Avatar(name: v.channel, url: v.avatar, size: 38),
+                  child: Avatar(name: v.channel, url: v.avatar, id: v.channelId, size: 38),
                 ),
               ),
             ],
@@ -221,13 +231,6 @@ class VideoCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: YfType.caption.copyWith(color: p.inkSoft),
                     ),
-                    if (why != null)
-                      Text(
-                        why!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: YfType.caption.copyWith(color: p.accentText),
-                      ),
                   ],
                 ),
               ),
@@ -245,7 +248,7 @@ class VideoCard extends StatelessWidget {
 
 /// One video in a list: a small picture and two lines.
 class VideoRow extends StatelessWidget {
-  const VideoRow(this.v, {super.key, this.line, this.trailing, this.onTap, this.width = 132});
+  const VideoRow(this.v, {super.key, this.line, this.trailing, this.onTap, this.width = 148});
   final Video v;
   final String? line;
   final Widget? trailing;
@@ -279,7 +282,7 @@ class VideoRow extends StatelessWidget {
                       ),
                       Text(
                         line ?? factsOf(v),
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: YfType.caption.copyWith(color: p.inkSoft),
                       ),

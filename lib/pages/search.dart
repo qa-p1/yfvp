@@ -1,17 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
 import '../core/failure.dart';
-import '../core/say.dart';
 import '../data/rules.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
 import '../ui/menu.dart';
+import '../ui/pieces.dart';
 import '../youtube/links.dart';
 import '../youtube/models.dart';
 import '../youtube/youtube.dart';
+import 'channels.dart';
 import 'playlist.dart';
 
 class SearchPage extends StatefulWidget {
@@ -23,6 +25,7 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   final _c = TextEditingController();
+  late final ValueNotifier<int> _tab = context.app.tab;
   String _asked = '';
   SearchFor _what = SearchFor.videos;
   SearchOrder _order = SearchOrder.best;
@@ -40,6 +43,7 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     context.app.search.addListener(_fromOutside);
+    _tab.addListener(_shown);
   }
 
   void _fromOutside() {
@@ -52,6 +56,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void dispose() {
     _wait?.cancel();
+    _tab.removeListener(_shown);
     _c.dispose();
     super.dispose();
   }
@@ -77,7 +82,33 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  Future<void> _go(String q) async {
+  void _use(String q) {
+    _c.text = q;
+    _go(q);
+  }
+
+  /// Something lies in the clipboard. What it is, the phone only tells after the person said yes.
+  bool _link = false;
+  Future<void> _clipboard() async {
+    bool has;
+    try {
+      has = await Clipboard.hasStrings();
+    } on Object {
+      has = false;
+    }
+    if (mounted && has != _link) setState(() => _link = has);
+  }
+
+  Future<void> _paste() async {
+    final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim().split('\n').first ?? '';
+    if (t.isNotEmpty && mounted) _use(t.length > 200 ? t.substring(0, 200) : t);
+  }
+
+  void _shown() {
+    if (context.app.tab.value == 1) unawaited(_clipboard());
+  }
+
+  Future<void> _go(String q, {_Topic? topic}) async {
     q = q.trim();
     if (q.isEmpty) return;
     _wait?.cancel();
@@ -93,7 +124,7 @@ class _SearchPageState extends State<SearchPage> {
       _failure = null;
     });
     try {
-      final g = await app.yt.goal(q);
+      final g = topic == null ? await app.yt.goal(q) : null;
       if (g != null) {
         if (!mounted) return;
         setState(() => _busy = false);
@@ -114,8 +145,10 @@ class _SearchPageState extends State<SearchPage> {
         }
         return;
       }
-      app.lib.searched(q);
-      final p = await app.yt.search(q, what: _what, order: _order, length: _length, age: _age);
+      if (topic == null) app.lib.searched(q);
+      final p = topic == null
+          ? await app.yt.search(q, what: _what, order: _order, length: _length, age: _age)
+          : await app.yt.search(q, age: topic.age, live: topic.live);
       if (turn != _turn) return;
       _items.addAll(p.items);
       _next = p.next;
@@ -194,7 +227,6 @@ class _SearchPageState extends State<SearchPage> {
                     return false;
                   },
                   child: CustomScrollView(
-                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                     slivers: [
                       SliverToBoxAdapter(child: _choices(context)),
                       SliverPadding(
@@ -339,95 +371,225 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  /// Before anything is typed, and while it is.
   Widget _before(BuildContext context) {
-    final p = context.yf, lib = context.app.lib;
-    final l = _ideas.isNotEmpty ? _ideas : lib.searches;
-    return ListView(
-      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomRoom(context)),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        if (_ideas.isEmpty && l.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: YfSection(
-              'You searched for',
-              trailing: TextLink(
-                'Clear',
-                onTap: () {
-                  lib.searches.clear();
-                  lib.save();
+    final p = context.yf, app = context.app, lib = app.lib;
+    if (_ideas.isNotEmpty) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(20, 0, 8, bottomRoom(context)),
+        children: [
+          for (final q in _ideas)
+            _Line(
+              q,
+              typed: _c.text.trim().toLowerCase(),
+              icon: lib.searches.contains(q) ? Ph.clockCounterClockwise : Ph.magnifyingGlass,
+              onTap: () => _use(q),
+              end: Ph.arrowUpLeft,
+              endLabel: 'Write it in',
+              onEnd: () {
+                _c.text = '$q ';
+                _c.selection = TextSelection.collapsed(offset: _c.text.length);
+                _typed(_c.text);
+                widget.focus.requestFocus();
+              },
+            ),
+        ],
+      );
+    }
+    return ListenableBuilder(
+      listenable: app.feeds,
+      builder: (context, _) => ToTop(
+        tab: 1,
+        onTop: widget.focus.requestFocus,
+        builder: (c) => ListView(
+          controller: c,
+          padding: EdgeInsets.only(bottom: bottomRoom(context)),
+          children: [
+            if (_link)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: YfPress(
+                  onTap: _paste,
+                  radius: 18,
+                  color: p.surface,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        Icon(Ph.link, size: 20, color: p.ink),
+                        Expanded(
+                          child: Text('Open what I copied', style: YfType.strong.copyWith(color: p.ink)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (lib.searches.isNotEmpty) ...[
+              Head(
+                'Recent',
+                inset: 20,
+                trailing: TextLink(
+                  'Clear',
+                  onTap: () {
+                    final old = [...lib.searches];
+                    lib.searches.clear();
+                    lib.save();
+                    app.ctl.say(
+                      'Forgotten.',
+                      action: 'Undo',
+                      run: () {
+                        lib.searches.addAll(old);
+                        lib.save();
+                      },
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
+                child: Column(
+                  children: [
+                    for (final q in lib.searches.take(5))
+                      _Line(
+                        q,
+                        icon: Ph.clockCounterClockwise,
+                        onTap: () => _use(q),
+                        end: Ph.x,
+                        endLabel: 'Forget it',
+                        onEnd: () {
+                          lib.searches.remove(q);
+                          lib.save();
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (lib.follows.isNotEmpty) ...[
+              Head('Your channels', inset: 20, onTap: () => openPage(context, const AllChannelsPage())),
+              const SizedBox(height: 4),
+              Builder(
+                builder: (context) {
+                  final now = channelsNow(context);
+                  return FaceRail(now.order.take(24).toList(), fresh: now.fresh);
                 },
               ),
-            ),
-          ),
-        if (l.isNotEmpty)
-          YfCard(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Column(
-              children: [
-                for (final q in l.take(12))
-                  Row(
+              const SizedBox(height: 14),
+            ],
+            const Head('Look around', inset: 20),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final n = c.maxWidth < 520 ? 2 : 4, w = (c.maxWidth - 10 * (n - 1)) / n;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
                     children: [
-                      Expanded(
-                        child: YfPress(
-                          onTap: () {
-                            _c.text = q;
-                            _go(q);
-                          },
-                          radius: 14,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                            child: Row(
-                              spacing: 12,
-                              children: [
-                                Icon(
-                                  _ideas.isEmpty ? Ph.clockCounterClockwise : Ph.magnifyingGlass,
-                                  size: 20,
-                                  color: p.inkSoft,
-                                ),
-                                Expanded(
-                                  child: Text(
-                                    q,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: YfType.strong.copyWith(color: p.ink),
-                                  ),
-                                ),
-                              ],
+                      for (final t in _topics)
+                        SizedBox(
+                          width: w,
+                          child: YfPress(
+                            onTap: () {
+                              _c.text = t.name;
+                              _go(t.ask, topic: t);
+                            },
+                            radius: 18,
+                            color: p.surface,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 18,
+                                children: [
+                                  Icon(t.icon, size: 24, color: p.ink),
+                                  Text(t.name, style: YfType.strong.copyWith(color: p.ink)),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      YfIconButton(
-                        icon: _ideas.isEmpty ? Ph.x : Ph.arrowUpLeft,
-                        label: _ideas.isEmpty ? 'Forget it' : 'Write it in',
-                        onTap: () {
-                          if (_ideas.isEmpty) {
-                            lib.searches.remove(q);
-                            lib.save();
-                          } else {
-                            _c.text = '$q ';
-                            _typed(_c.text);
-                            widget.focus.requestFocus();
-                          }
-                        },
-                      ),
                     ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Something to look at without knowing its name.
+typedef _Topic = ({String name, String ask, IconData icon, SearchAge age, bool live});
+const List<_Topic> _topics = [
+  (name: 'Live now', ask: 'live', icon: Ph.broadcast, age: SearchAge.any, live: true),
+  (name: 'Music', ask: 'music video', icon: Ph.musicNotes, age: SearchAge.month, live: false),
+  (name: 'Gaming', ask: 'gaming', icon: Ph.gameController, age: SearchAge.week, live: false),
+  (name: 'Podcasts', ask: 'podcast full episode', icon: Ph.microphone, age: SearchAge.week, live: false),
+  (name: 'News', ask: 'news', icon: Ph.newspaper, age: SearchAge.today, live: false),
+  (name: 'Learning', ask: 'explained', icon: Ph.graduationCap, age: SearchAge.month, live: false),
+  (name: 'Sport', ask: 'highlights', icon: Ph.soccerBall, age: SearchAge.week, live: false),
+  (name: 'Film trailers', ask: 'official trailer', icon: Ph.filmSlate, age: SearchAge.month, live: false),
+];
+
+/// One thing to search for. What was typed already is quieter than the rest.
+class _Line extends StatelessWidget {
+  const _Line(
+    this.q, {
+    required this.icon,
+    required this.onTap,
+    required this.end,
+    required this.endLabel,
+    required this.onEnd,
+    this.typed = '',
+  });
+  final String q, typed, endLabel;
+  final IconData icon, end;
+  final VoidCallback onTap, onEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.yf, n = typed.isNotEmpty && q.toLowerCase().startsWith(typed) ? typed.length : 0;
+    return Row(
+      children: [
+        Expanded(
+          child: YfPress(
+            onTap: onTap,
+            radius: 12,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                spacing: 14,
+                children: [
+                  Icon(icon, size: 20, color: p.inkSoft),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          if (n > 0)
+                            TextSpan(
+                              text: q.substring(0, n),
+                              style: TextStyle(color: p.inkSoft),
+                            ),
+                          TextSpan(text: q.substring(n)),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: YfType.strong.copyWith(color: p.ink),
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
-        if (_ideas.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              l.isEmpty
-                  ? 'Nothing trending here, and nobody’s idea of what you should watch. Type something, or paste a link.'
-                  : 'Nothing trending here. Only what you looked for, and only on this device.',
-              textAlign: l.isEmpty ? TextAlign.center : TextAlign.start,
-              style: YfType.caption.copyWith(color: p.inkSoft),
-            ),
-          ),
+        ),
+        YfIconButton(icon: end, label: endLabel, iconColor: p.inkSoft, onTap: onEnd),
       ],
     );
   }
@@ -445,44 +607,4 @@ class YfScrollChips<T> extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 20),
     child: YfChips<T>(choices: choices, value: value, onChanged: onChanged),
   );
-}
-
-class ChannelRow extends StatelessWidget {
-  const ChannelRow(this.c, {super.key});
-  final Channel c;
-  @override
-  Widget build(BuildContext context) {
-    final p = context.yf;
-    return YfCard(
-      onTap: () => openChannel(context, c.id, name: c.name, avatar: c.avatar),
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        spacing: 12,
-        children: [
-          Avatar(name: c.name, url: c.avatar, size: 52),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 2,
-              children: [
-                Text(
-                  c.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: YfType.strong.copyWith(color: p.ink),
-                ),
-                Text(
-                  [?c.handle, if (c.followers != null) '${count(c.followers!)} followers'].join(', '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: YfType.caption.copyWith(color: p.inkSoft),
-                ),
-              ],
-            ),
-          ),
-          Icon(Ph.caretRight, size: 17, color: p.inkFaint),
-        ],
-      ),
-    );
-  }
 }

@@ -13,6 +13,7 @@ final class Player: NSObject {
   private let player = AVPlayer()
   private let net = NWPathMonitor()
   private let surface = Surface()
+  lazy var turner = Turner(surface)
   private var pip: AVPictureInPictureController?
   private var events: FlutterEventSink?
   private var ticker: Any?
@@ -67,7 +68,14 @@ final class Player: NSObject {
     n.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
     n.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
     n.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+    n.addObserver(self, selector: #selector(held), name: UIDevice.orientationDidChangeNotification, object: nil)
+    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
     remote()
+  }
+
+  @objc private func held() {
+    let o = UIDevice.current.orientation
+    if o.isLandscape { send(["sideways": true]) } else if o.isPortrait { send(["sideways": false]) }
   }
 
   // MARK: What Dart asks for
@@ -128,6 +136,10 @@ final class Player: NSObject {
       if let to = a["to"] as? Double { slider()?.value = Float(to) }
       return result(Double(AVAudioSession.sharedInstance().outputVolume))
     case "hevc": return result(AVPlayer.isPlayable("video/mp4; codecs=\"\(a["codec"] as? String ?? "")\""))
+    case "turnRest":
+      turner.rest = (a["width"] as? Double).map { CGRect(x: a["x"] as? Double ?? 0, y: a["y"] as? Double ?? 0, width: $0, height: a["height"] as? Double ?? 0) }
+    case "turnBegin": return turner.begin(full: a["full"] as? Bool ?? true, result)
+    case "turnEnd": turner.end()
     case "close": close()
     default: return result(FlutterMethodNotImplemented)
     }
@@ -422,6 +434,183 @@ extension AVPlayer {
 final class Surface: UIView {
   override class var layerClass: AnyClass { AVPlayerLayer.self }
   var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+  /// The place Flutter gave it.
+  weak var home: UIView?
+
+  /// True while it flies between the page and the whole screen.
+  var away = false
+
+  func goHome() {
+    guard !away, let home else { return }
+    transform = .identity
+    backgroundColor = .black
+    if superview !== home { home.addSubview(self) }
+    frame = home.bounds
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+  }
+}
+
+/// Carries the picture from the page to the whole screen and back.
+///
+/// Flutter jumps to its new shape in the middle of a turn. So for that time the picture lies on a black cover above everything,
+/// moves by itself, and the screen turns below the cover, where nobody sees it.
+final class Turner {
+  init(_ surface: Surface) { self.surface = surface }
+  private let surface: Surface
+  private var cover: UIView?
+  private let back = UIView()
+  private var ours = false
+  private var full = false
+  private var side: CGFloat = 1
+  private var watchdog: DispatchWorkItem?
+
+  /// Where the picture stands on the page. None when no page with a picture is open.
+  var rest: CGRect?
+
+  /// The shape of the video itself, without the black around it.
+  private func shape(in box: CGSize) -> CGRect {
+    let v = surface.playerLayer.player?.currentItem?.presentationSize ?? .zero
+    let all = CGRect(origin: .zero, size: box)
+    return v.width > 0 && v.height > 0 ? AVMakeRect(aspectRatio: v, insideRect: all) : all
+  }
+
+  /// Only size, place and turn change, never the shape: that is what stays smooth for a video.
+  private func put(_ r: CGRect, turned: CGFloat = 0) {
+    let own = surface.playerLayer.videoGravity == .resizeAspectFill ? CGRect(origin: .zero, size: surface.bounds.size) : shape(in: surface.bounds.size)
+    let k = max(0.05, r.width / max(1, own.width))
+    surface.center = CGPoint(x: r.midX, y: r.midY)
+    surface.transform = CGAffineTransform(rotationAngle: turned).scaledBy(x: k, y: k)
+  }
+
+  private func lift(dark: CGFloat) -> Bool {
+    guard cover == nil, let window = surface.window, surface.superview != nil else { return false }
+    let from = surface.convert(surface.bounds, to: window)
+    let c = UIView(frame: window.bounds)
+    c.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    c.isUserInteractionEnabled = false
+    back.backgroundColor = .black
+    back.alpha = dark
+    // Larger than the screen, so no corner shows while it turns.
+    back.frame = c.bounds.insetBy(dx: -600, dy: -600)
+    back.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    c.addSubview(back)
+    let long = max(window.bounds.width, window.bounds.height), short = min(window.bounds.width, window.bounds.height)
+    surface.away = true
+    surface.autoresizingMask = []
+    surface.backgroundColor = .clear
+    // What Flutter shows is the page's box. The picture fills it, or has black above and below in it.
+    let seen = AVMakeRect(aspectRatio: shape(in: CGSize(width: long, height: short)).size, insideRect: from)
+    surface.transform = .identity
+    c.addSubview(surface)
+    surface.bounds = CGRect(x: 0, y: 0, width: long, height: short)
+    put(seen)
+    window.addSubview(c)
+    cover = c
+    let w = DispatchWorkItem { [weak self] in self?.finish() }
+    watchdog = w
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+    return true
+  }
+
+  private func fly(_ seconds: Double, _ moves: @escaping () -> Void, then: @escaping () -> Void) {
+    let a = UIViewPropertyAnimator(duration: seconds, dampingRatio: 0.92, animations: moves)
+    a.addCompletion { _ in then() }
+    a.startAnimation()
+  }
+
+  func begin(full: Bool, _ result: @escaping FlutterResult) {
+    guard lift(dark: full ? 0 : 1), let cover else { return result(nil) }
+    ours = true
+    self.full = full
+    guard full else {
+      side = surface.window?.windowScene?.interfaceOrientation == .landscapeLeft ? -1 : 1
+      return result("up")
+    }
+    // The way the phone is held already, or the usual one: its top to the left.
+    side = UIDevice.current.orientation == .landscapeRight ? -1 : 1
+    let b = cover.bounds
+    fly(0.44) {
+      self.surface.center = CGPoint(x: b.midX, y: b.midY)
+      self.surface.transform = CGAffineTransform(rotationAngle: .pi / 2 * self.side)
+      self.back.alpha = 1
+    } then: {
+      result(self.side > 0 ? "right" : "left")
+    }
+  }
+
+  /// The screen has its new shape at once. The picture stays where the eye saw it.
+  func turned(to size: CGSize) {
+    guard ours, let cover else { return }
+    let old = surface.center, k = hypot(surface.transform.a, surface.transform.b)
+    cover.frame = CGRect(origin: .zero, size: size)
+    if size.width > size.height {
+      surface.transform = .identity
+      surface.center = CGPoint(x: size.width / 2, y: size.height / 2)
+    } else {
+      surface.center = side > 0 ? CGPoint(x: size.width - old.y, y: old.x) : CGPoint(x: old.y, y: size.height - old.x)
+      surface.transform = CGAffineTransform(rotationAngle: .pi / 2 * side).scaledBy(x: k, y: k)
+    }
+  }
+
+  func end() {
+    guard ours, cover != nil else { return }
+    guard !full, let rest else { return finish() }
+    fly(0.4) {
+      self.put(rest)
+      self.back.alpha = 0
+    } then: {
+      self.finish()
+    }
+  }
+
+  private func finish() {
+    watchdog?.cancel()
+    watchdog = nil
+    ours = false
+    surface.away = false
+    surface.goHome()
+    cover?.removeFromSuperview()
+    cover = nil
+  }
+
+  /// Called for every turn of the screen, before it happens.
+  func willTurn(to size: CGSize, _ c: UIViewControllerTransitionCoordinator) {
+    if ours {
+      UIView.setAnimationsEnabled(false)
+      c.animate(alongsideTransition: { _ in self.turned(to: size) }, completion: { _ in UIView.setAnimationsEnabled(true) })
+      return
+    }
+    // The person turned the phone. The picture goes along with the screen.
+    let wide = size.width > size.height
+    guard let rest, lift(dark: wide ? 0 : 1) else { return }
+    let long = max(size.width, size.height), short = min(size.width, size.height)
+    c.animate(
+      alongsideTransition: { _ in
+        self.cover?.frame = CGRect(origin: .zero, size: size)
+        if wide {
+          self.surface.transform = .identity
+          self.surface.center = CGPoint(x: long / 2, y: short / 2)
+          self.back.alpha = 1
+        } else {
+          self.put(rest)
+        }
+      },
+      completion: { _ in
+        // Flutter needs a moment more for its first picture in the new shape.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+          UIView.animate(withDuration: wide ? 0 : 0.18, animations: { self.back.alpha = wide ? 1 : 0 }) { _ in self.finish() }
+        }
+      })
+  }
+}
+
+/// The app's one screen. It says when it is about to turn.
+final class Screen: FlutterViewController {
+  override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+    Player.shared.turner.willTurn(to: size, coordinator)
+    super.viewWillTransition(to: size, with: coordinator)
+  }
 }
 
 private final class SurfaceFactory: NSObject, FlutterPlatformViewFactory {
@@ -438,9 +627,8 @@ private final class Holder: NSObject, FlutterPlatformView {
     box.frame = frame
     box.isUserInteractionEnabled = false
     super.init()
-    surface.frame = box.bounds
-    surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    box.addSubview(surface)
+    surface.home = box
+    surface.goHome()
   }
   private let box = UIView()
   func view() -> UIView { box }

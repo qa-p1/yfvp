@@ -29,6 +29,8 @@ class Stage extends StatefulWidget {
     this.wide = false,
     this.onDrag,
     this.onDragEnd,
+    this.onLift,
+    this.onLiftEnd,
     this.onFull,
     this.onSmall,
   });
@@ -43,6 +45,10 @@ class Stage extends StatefulWidget {
   /// The finger pulls the video down to make it small. The page around moves with it.
   final ValueChanged<double>? onDrag;
   final ValueChanged<double>? onDragEnd;
+
+  /// The finger pulls the video up to the whole screen, or down from there. It grows and shrinks with the finger.
+  final ValueChanged<double>? onLift;
+  final void Function(double way, double speed)? onLiftEnd;
   final VoidCallback? onFull;
   final VoidCallback? onSmall;
 
@@ -112,8 +118,11 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
 
   void _later() {
     _hide?.cancel();
-    _hide = Timer(const Duration(milliseconds: 3200), () {
-      if (mounted && ctl.playing && _doing == _Doing.nothing && _to == null) setState(() => _controls = false);
+    _hide = Timer(const Duration(milliseconds: 3000), () {
+      if (!mounted || !_controls) return;
+      // Not under a finger that is busy. A moment later then.
+      if (_doing != _Doing.nothing || _to != null || _fingers.isNotEmpty) return _later();
+      setState(() => _controls = false);
     });
   }
 
@@ -248,7 +257,11 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
       case _Doing.dragging:
         if (_zoom > 1.01) {
           setState(() => _pan = _held(_pan + e.delta));
-        } else if (!ctl.full) {
+        } else if (ctl.full || d.dy < 0) {
+          widget.onDrag?.call(0);
+          widget.onLift?.call(ctl.full ? max(0, d.dy) : d.dy);
+        } else {
+          widget.onLift?.call(0);
           widget.onDrag?.call(d.dy);
         }
       case _Doing.pinching:
@@ -311,11 +324,9 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
       case _Doing.dragging:
         if (_zoom > 1.01) break;
         final v = _speed?.getVelocity().pixelsPerSecond.dy ?? 0;
-        if (ctl.full) {
-          if (d.dy > 60 || v > 700) widget.onFull?.call();
-        } else if (d.dy < -40 || v < -700) {
-          widget.onDragEnd?.call(-1);
-          widget.onFull?.call();
+        if (ctl.full || d.dy < 0) {
+          if (!ctl.full) widget.onDragEnd?.call(-1);
+          widget.onLiftEnd?.call(cancelled ? 0 : d.dy, cancelled ? 0 : v);
         } else {
           widget.onDragEnd?.call(v);
         }
@@ -415,8 +426,10 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
         final v = ctl.video;
         if (v == null) return const SizedBox();
         final e = ctl.engine;
+        // Over a video that is over they stay, because what to do next is the question then.
+        final over = !ctl.playing && !ctl.loading && ctl.length > 0 && ctl.at > ctl.length - 0.8;
         final on =
-            (_controls || !ctl.playing && !ctl.loading) && !widget.mini && _doing != _Doing.holding && !ctl.locked;
+            (_controls || over) && !widget.mini && _doing != _Doing.holding && _doing != _Doing.dragging && !ctl.locked;
         return MouseRegion(
           onHover: (_) {
             if (!_controls) {
@@ -450,7 +463,13 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
                     if (ctl.listening && !widget.mini) Listening(playing: ctl.playing),
                     if (!widget.mini) Listener(behavior: HitTestBehavior.opaque, onPointerDown: (_) => _bare = true),
                     if (!widget.mini) ...[
-                      if (ctl.captionsOn && ctl.lines.isNotEmpty) _Captions(raised: on),
+                      if (ctl.captionsOn && ctl.lines.isNotEmpty)
+                        AnimatedOpacity(
+                          // On the small picture there is no room for both, and the words stand below it.
+                          opacity: on && !ctl.full ? 0 : 1,
+                          duration: context.yfCalm ? Duration.zero : YfMotion.quick,
+                          child: _Captions(raised: on),
+                        ),
                       IgnorePointer(
                         ignoring: !on,
                         child: AnimatedOpacity(
@@ -516,12 +535,35 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
   }
 }
 
-class _Spinner extends StatelessWidget {
+/// Comes only when it takes longer than a moment, so it does not flash after every jump.
+class _Spinner extends StatefulWidget {
   const _Spinner();
   @override
-  Widget build(BuildContext context) => const SizedBox.square(
+  State<_Spinner> createState() => _SpinnerState();
+}
+
+class _SpinnerState extends State<_Spinner> {
+  bool _on = false;
+  late final Timer _t = Timer(const Duration(milliseconds: 380), () => setState(() => _on = true));
+
+  @override
+  void initState() {
+    super.initState();
+    _t;
+  }
+
+  @override
+  void dispose() {
+    _t.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
     dimension: 74,
-    child: CircularProgressIndicator(strokeWidth: 4, color: Color(0xFFF2F4F6), strokeCap: StrokeCap.round),
+    child: _on
+        ? const CircularProgressIndicator(strokeWidth: 4, color: Color(0xFFF2F4F6), strokeCap: StrokeCap.round)
+        : null,
   );
 }
 
@@ -608,11 +650,7 @@ class _Controls extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                 child: Row(
                   children: [
-                    b(
-                      ctl.full ? Ph.arrowsIn : Ph.caretDown,
-                      ctl.full ? 'Leave the whole screen' : 'Make it small',
-                      ctl.full ? onFull : onSmall,
-                    ),
+                    b(Ph.caretDown, ctl.full ? 'Leave the whole screen' : 'Make it small', ctl.full ? onFull : onSmall),
                     Expanded(
                       child: wide
                           ? Text(

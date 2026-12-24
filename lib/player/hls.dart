@@ -62,6 +62,7 @@ class LocalHls {
   HttpServer? _server;
   final _texts = <String, String>{};
   final _files = <String, File>{};
+  final _folders = <String, Directory>{};
   static final _dice = Random.secure();
 
   Future<String> _base() async {
@@ -93,25 +94,38 @@ class LocalHls {
     return readIndex(bytes, a);
   }
 
-  /// An address for the player, or null when these two files can't be put together this way.
-  Future<Uri?> open(Format picture, Format sound, {String agent = ''}) async {
-    if ([picture, sound].any((f) => f.init == null || f.index == null || f.mime.contains('webm'))) return null;
-    final lists = await Future.wait([_pieces(picture, agent), _pieces(sound, agent)]);
-    if (lists.any((l) => l.isEmpty)) return null;
-    // The server runs on in the background, and iPhones close its door while they sleep.
+  /// Where the server is. It runs on in the background, and iPhones close its door while they sleep.
+  Future<String> _awake() async {
     if (_server != null && !await _alive()) {
       await _server!.close(force: true);
       _server = null;
     }
-    final base = await _base(), key = _key();
+    return _base();
+  }
+
+  /// An address for a video that lies in a folder in many small pieces.
+  Future<Uri> openFolder(Directory d) async {
+    final base = await _awake(), key = _key();
+    _folders[key] = d;
+    return Uri.parse('$base/$key/all.m3u8');
+  }
+
+  /// An address for the player, or null when these two files can't be put together this way. Without a picture it is only the sound.
+  Future<Uri?> open(Format? picture, Format sound, {String agent = ''}) async {
+    final both = [?picture, sound];
+    if (both.any((f) => f.init == null || f.index == null || f.mime.contains('webm'))) return null;
+    final lists = await Future.wait([for (final f in both) _pieces(f, agent)]);
+    if (lists.any((l) => l.isEmpty)) return null;
+    final base = await _awake(), key = _key();
     String where(Format f, String name) {
       if (!f.url.startsWith('file:')) return f.url;
       _files['/$key/$name.mp4'] = File.fromUri(Uri.parse(f.url));
       return '$base/$key/$name.mp4';
     }
 
-    _texts['/$key/v.m3u8'] = mediaPlaylist(where(picture, 'v'), picture.init!, lists[0]);
-    _texts['/$key/a.m3u8'] = mediaPlaylist(where(sound, 'a'), sound.init!, lists[1]);
+    _texts['/$key/a.m3u8'] = mediaPlaylist(where(sound, 'a'), sound.init!, lists.last);
+    if (picture == null) return Uri.parse('$base/$key/a.m3u8');
+    _texts['/$key/v.m3u8'] = mediaPlaylist(where(picture, 'v'), picture.init!, lists.first);
     _texts['/$key/all.m3u8'] =
         '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n'
         '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"\n'
@@ -132,17 +146,26 @@ class LocalHls {
     }
   }
 
+  File? _inFolder(String path) {
+    final m = RegExp(r'^/(\w+)/([\w-]+\.\w+)$').firstMatch(path), d = m == null ? null : _folders[m[1]];
+    return d == null ? null : File('${d.path}/${m![2]}');
+  }
+
   Future<void> _serve(HttpRequest q) async {
     final r = q.response;
     try {
-      final text = _texts[q.uri.path], file = _files[q.uri.path];
-      if (text != null) {
+      final text = _texts[q.uri.path], file = _files[q.uri.path] ?? _inFolder(q.uri.path);
+      if (text != null || file != null && file.path.endsWith('.m3u8') && file.existsSync()) {
         r.headers.set('Content-Type', 'application/vnd.apple.mpegurl');
-        r.write(text);
+        r.write(text ?? await file!.readAsString());
       } else if (file != null && file.existsSync()) {
         final size = file.lengthSync();
         r.headers
-          ..set('Content-Type', 'video/mp4')
+          ..set('Content-Type', switch (file.path.split('.').last) {
+            'ts' => 'video/mp2t',
+            'aac' => 'audio/aac',
+            _ => 'video/mp4',
+          })
           ..set('Accept-Ranges', 'bytes');
         final m = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(q.headers.value('range') ?? '');
         var a = 0, b = size - 1;
@@ -170,4 +193,111 @@ class LocalHls {
   }
 
   Future<void> close() async => _server?.close(force: true);
+}
+
+/// One kind of a video out of YouTube's own list: where its picture is, and where the voice that belongs to it.
+class HlsPick {
+  const HlsPick({this.picture, this.sound, required this.height, this.facts = const {}, this.bandwidth = 0});
+  final String? picture;
+  final String? sound;
+  final int height;
+
+  /// What the list says about the picture, to write it down again.
+  final Map<String, String> facts;
+  final int bandwidth;
+
+  /// The list that belongs to the two tracks once they lie in a folder.
+  String get text {
+    if (picture == null) return '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=140000,CODECS="mp4a.40.2"\na.m3u8\n';
+    final say = [
+      'BANDWIDTH=$bandwidth',
+      if (facts['CODECS'] case final c?) 'CODECS="$c"',
+      if (facts['RESOLUTION'] case final r?) 'RESOLUTION=$r',
+      if (facts['FRAME-RATE'] case final f?) 'FRAME-RATE=$f',
+      if (sound != null) 'AUDIO="a"',
+    ].join(',');
+    return '#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n'
+        '${sound == null ? '' : '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"\n'}'
+        '#EXT-X-STREAM-INF:$say\nv.m3u8\n';
+  }
+}
+
+Map<String, String> _facts(String line) => {
+  for (final m in RegExp(r'([A-Z0-9-]+)=("[^"]*"|[^,]*)').allMatches(line.substring(line.indexOf(':') + 1)))
+    m[1]!: m[2]!.replaceAll('"', ''),
+};
+
+/// The best kind that is not taller than [height], or only the voice when that is 0. The voice is the one it was made with.
+HlsPick? pickHls(String list, int height, {List<String> codecs = const ['avc1', 'vp09']}) {
+  final lines = list.split('\n').map((l) => l.trim()).toList();
+  final voices = <String, List<Map<String, String>>>{};
+  final all = <HlsPick>[];
+  for (var i = 0; i < lines.length; i++) {
+    final l = lines[i];
+    if (l.startsWith('#EXT-X-MEDIA:')) {
+      final f = _facts(l);
+      if (f['TYPE'] == 'AUDIO' && f['URI'] != null) (voices[f['GROUP-ID'] ?? ''] ??= []).add(f);
+    } else if (l.startsWith('#EXT-X-STREAM-INF:') && i + 1 < lines.length) {
+      final f = _facts(l), wh = (f['RESOLUTION'] ?? '0x0').split('x').map((n) => int.tryParse(n) ?? 0).toList();
+      final track = f['YT-EXT-AUDIO-CONTENT-ID'];
+      if (track != null && track.contains('.') && !track.endsWith('.4')) continue;
+      if ((f['VIDEO-RANGE'] ?? 'SDR') != 'SDR') continue;
+      all.add(
+        HlsPick(
+          picture: lines[i + 1],
+          sound: f['AUDIO'],
+          height: rung(wh.first, wh.last),
+          facts: f,
+          bandwidth: int.tryParse(f['BANDWIDTH'] ?? '') ?? 0,
+        ),
+      );
+    }
+  }
+  String? voice(String? group) {
+    final v = voices[group] ?? const [];
+    if (v.isEmpty) return null;
+    return (v.where((f) => (f['NAME'] ?? '').toLowerCase().contains('original')).firstOrNull ??
+        v.where((f) => f['DEFAULT'] == 'YES').firstOrNull ??
+        v.first)['URI'];
+  }
+
+  if (height == 0) {
+    final by = [...all]..sort((a, b) => b.bandwidth - a.bandwidth);
+    final u = by.map((p) => voice(p.sound)).nonNulls.firstOrNull;
+    return u == null ? null : HlsPick(sound: u, height: 0);
+  }
+  int kind(HlsPick p) => codecs.indexWhere((p.facts['CODECS'] ?? '').startsWith);
+  final can = all.where((p) => p.height > 0 && kind(p) >= 0).toList();
+  if (can.isEmpty) return null;
+  final fits = can.where((p) => p.height <= height).map((p) => p.height);
+  final best = fits.isEmpty ? can.map((p) => p.height).reduce(min) : fits.reduce(max);
+  final p =
+      (can.where((p) => p.height == best).toList()
+            ..sort((a, b) => kind(a) != kind(b) ? kind(a) - kind(b) : b.bandwidth - a.bandwidth))
+          .first;
+  return HlsPick(picture: p.picture, sound: voice(p.sound), height: best, facts: p.facts, bandwidth: p.bandwidth);
+}
+
+/// The list of one track, with names of files on this device in place of the addresses.
+({String text, List<({String url, String name})> pieces}) atHome(String list, String track) {
+  final pieces = <({String url, String name})>[];
+  final out = <String>[];
+  final end = list.contains('#EXT-X-MAP') ? 'mp4' : (track == 'a' ? 'aac' : 'ts');
+  String keep(String url) {
+    final name = '$track${pieces.length}.$end';
+    pieces.add((url: url, name: name));
+    return name;
+  }
+
+  for (final l in list.split('\n').map((l) => l.trim())) {
+    if (l.isEmpty) continue;
+    if (l.startsWith('#EXT-X-BYTERANGE') || l.startsWith('#EXT-X-KEY'))
+      throw const FormatException('another kind of list');
+    if (l.startsWith('#EXT-X-MAP')) {
+      out.add('#EXT-X-MAP:URI="${keep(_facts(l)['URI']!)}"');
+    } else {
+      out.add(l.startsWith('#') ? l : keep(l));
+    }
+  }
+  return (text: '${out.join('\n')}\n', pieces: pieces);
 }

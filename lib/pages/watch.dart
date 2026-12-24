@@ -10,13 +10,14 @@ import '../data/rules.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
 import '../ui/brand.dart';
+import '../ui/download.dart';
 import '../ui/menu.dart';
 import '../ui/sheets.dart';
 import '../youtube/captions.dart';
 import '../youtube/links.dart';
 import '../youtube/models.dart';
 
-enum Beside { words, parts, comments, next }
+enum Beside { comments, next, parts, words }
 
 /// Everything below or beside the video.
 class WatchBody extends StatefulWidget {
@@ -53,16 +54,10 @@ class _WatchBodyState extends State<WatchBody> {
           if (_scroll.hasClients)
             WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(0) : null);
         }
-        final tab =
-            _tab ?? (ctl.lines.isNotEmpty ? Beside.words : (ctl.chapters.length > 1 ? Beside.parts : Beside.next));
+        final tab = _tab ?? (v.mine ? (ctl.lines.isEmpty ? Beside.next : Beside.words) : Beside.comments);
         final pad = EdgeInsets.fromLTRB(20, 14, 20, 40 + MediaQuery.paddingOf(context).bottom);
         final facts = _Facts(v);
-        final tabs = YfSegmented<Beside>(
-          values: Beside.values,
-          labels: const ['Words', 'Parts', 'Comments', 'Next'],
-          value: tab,
-          onChanged: (t) => setState(() => _tab = t),
-        );
+        final tabs = _Tabs(value: tab, onChanged: (t) => setState(() => _tab = t));
         final slivers = [
           if (widget.only != false) SliverToBoxAdapter(child: facts),
           if (widget.only == null) const SliverToBoxAdapter(child: SizedBox(height: 14)),
@@ -160,7 +155,7 @@ class _FactsState extends State<_Facts> {
                   child: Row(
                     spacing: 10,
                     children: [
-                      Avatar(name: v.channel, url: v.avatar, size: 42),
+                      Avatar(name: v.channel, url: v.avatar, id: v.channelId, size: 42),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -236,15 +231,7 @@ class FollowButton extends StatelessWidget {
       radius: 16,
       haptic: true,
       color: on ? p.surface : p.accent,
-      onTap: c.id.isEmpty
-          ? null
-          : () {
-              app.lib.follow(c, !on);
-              if (app.account.signedIn && app.lib.settings.actAsMe)
-                unawaited(
-                  app.account.follow(c.id, !on).catchError((Object e) => app.ctl.say('YouTube was not told: $e')),
-                );
-            },
+      onTap: c.id.isEmpty ? null : () => followChannel(app, c, !on),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: expand ? YfSize.quiet : YfSize.minTap),
         child: Padding(
@@ -280,59 +267,201 @@ class _VoteRow extends StatelessWidget {
         unawaited(app.account.vote(v.id, n).catchError((Object e) => ctl.say('YouTube was not told: $e')));
     }
 
-    Widget side(int to, IconData off, IconData on, int? n, String label) => YfPress(
-      onTap: () => vote(to),
-      label: label,
-      haptic: true,
-      radius: 0,
-      selected: mine == to,
-      child: SizedBox(
-        height: 50,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: ColoredBox(
+        color: p.surface,
+        child: SizedBox(
+          height: 52,
           child: Row(
-            spacing: 8,
             children: [
-              Icon(mine == to ? on : off, size: 21, color: mine == to ? p.accentText : p.ink),
-              if (n != null)
-                Text(count(n + (mine == to ? 1 : 0)), style: YfType.number.copyWith(fontSize: 15, color: p.ink)),
+              Expanded(
+                flex: 4,
+                child: _Side(
+                  icon: mine == 1 ? PhFill.thumbsUp : Ph.thumbsUp,
+                  text: likes == null ? null : count(likes + (mine == 1 ? 1 : 0)),
+                  label: 'Like',
+                  on: mine == 1,
+                  onTap: () => vote(1),
+                ),
+              ),
+              const _Line(),
+              Expanded(
+                flex: 4,
+                child: _Side(
+                  icon: mine == -1 ? PhFill.thumbsDown : Ph.thumbsDown,
+                  text: x?.dislikes == null ? null : count(x!.dislikes + (mine == -1 ? 1 : 0)),
+                  label: 'Dislike',
+                  on: mine == -1,
+                  onTap: () => vote(-1),
+                ),
+              ),
+              if (!v.live) ...[const _Line(), Expanded(flex: 5, child: _Fetch(v))],
             ],
           ),
         ),
       ),
     );
-    return Row(
-      spacing: 12,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: ColoredBox(
-            color: p.surface,
-            child: IntrinsicWidth(
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      side(1, Ph.thumbsUp, PhFill.thumbsUp, likes, 'Like'),
-                      side(-1, Ph.thumbsDown, PhFill.thumbsDown, x?.dislikes, 'Dislike'),
-                    ],
-                  ),
-                  if (x?.percent case final n?)
-                    SizedBox(
-                      height: 4,
-                      child: LinearProgressIndicator(value: n / 100, color: p.accent, backgroundColor: p.line),
+  }
+}
+
+/// The thin line between things that do not belong together.
+class _Line extends StatelessWidget {
+  const _Line();
+  @override
+  Widget build(BuildContext context) =>
+      Container(width: 1.2, height: 22, color: context.yf.inkFaint.withValues(alpha: 0.55));
+}
+
+class _Side extends StatelessWidget {
+  const _Side({required this.icon, required this.label, required this.onTap, this.text, this.on = false, this.part});
+  final IconData icon;
+  final String label;
+  final String? text;
+  final bool on;
+  final VoidCallback onTap;
+  final double? part;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.yf;
+    return YfPress(
+      onTap: onTap,
+      label: label,
+      haptic: true,
+      radius: 0,
+      selected: on,
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                if (part != null)
+                  SizedBox.square(
+                    dimension: 19,
+                    child: CircularProgressIndicator(
+                      value: part == 0 ? null : part,
+                      strokeWidth: 3,
+                      color: p.accent,
+                      backgroundColor: p.line,
                     ),
-                ],
-              ),
+                  )
+                else
+                  Icon(icon, size: 21, color: p.ink),
+                if (text != null) Text(text!, style: YfType.strong.copyWith(color: p.ink)),
+              ],
             ),
           ),
         ),
-        if (x?.percent case final n?)
-          Expanded(
-            child: Text('$n% liked it', style: YfType.caption.copyWith(color: p.inkSoft)),
-          ),
-      ],
+      ),
+    );
+  }
+}
+
+class _Fetch extends StatelessWidget {
+  const _Fetch(this.v);
+  final Video v;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app;
+    return ListenableBuilder(
+      listenable: app.saver,
+      builder: (context, _) {
+        final s = app.lib.saved[v.id], part = app.saver.part[v.id];
+        return _Side(
+          icon: s == null
+              ? Ph.downloadSimple
+              : s.done
+              ? PhFill.checkCircle
+              : Ph.warningCircle,
+          text: s == null
+              ? 'Download'
+              : s.done
+              ? 'On device'
+              : part != null
+              ? '${(part * 100).round()}%'
+              : 'Stopped',
+          label: 'Download',
+          part: part,
+          onTap: () => showDownload(context, v),
+        );
+      },
+    );
+  }
+}
+
+/// Comments and words stand apart, each behind a thin line. What comes next and the parts belong together.
+class _Tabs extends StatelessWidget {
+  const _Tabs({required this.value, required this.onChanged});
+  final Beside value;
+  final ValueChanged<Beside> onChanged;
+  static const _names = {
+    Beside.comments: 'Comments',
+    Beside.next: 'Next',
+    Beside.parts: 'Parts',
+    Beside.words: 'Words',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.yf;
+    return Container(
+      height: 52,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(YfRadii.quiet)),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          const gap = 11.0, flex = [1.35, 1.0, 1.0, 1.0];
+          final one = (c.maxWidth - gap * 2) / 4.35, w = [for (final f in flex) f * one];
+          final x = [0.0, w[0] + gap, w[0] + gap + w[1], w[0] + gap * 2 + w[1] + w[2]];
+          return Stack(
+            children: [
+              AnimatedPositioned(
+                duration: context.yfCalm ? Duration.zero : YfMotion.standard,
+                curve: YfMotion.spring,
+                left: x[value.index],
+                width: w[value.index],
+                top: 0,
+                bottom: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: p.isDark ? p.line : p.surface,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              for (final at in [x[1] - gap / 2, x[3] - gap / 2])
+                Positioned(left: at - 0.6, top: 11, bottom: 11, child: const _Line()),
+              for (final b in Beside.values)
+                Positioned(
+                  left: x[b.index],
+                  width: w[b.index],
+                  top: 0,
+                  bottom: 0,
+                  child: YfPress(
+                    radius: 12,
+                    selected: b == value,
+                    onTap: () => onChanged(b),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _names[b]!,
+                          style: YfType.strong.copyWith(fontSize: 14, color: b == value ? p.ink : p.inkSoft),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -344,7 +473,7 @@ class _Actions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app, ctl = app.ctl, lib = app.lib;
-    Widget b(IconData i, String t, VoidCallback f, {bool on = false, double? progress}) => Expanded(
+    Widget b(IconData i, String t, VoidCallback f, {bool on = false}) => Expanded(
       child: YfPress(
         onTap: f,
         radius: 18,
@@ -355,18 +484,7 @@ class _Actions extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             spacing: 6,
             children: [
-              if (progress != null)
-                SizedBox.square(
-                  dimension: 21,
-                  child: CircularProgressIndicator(
-                    value: progress == 0 ? null : progress,
-                    strokeWidth: 3,
-                    color: p.accent,
-                    backgroundColor: p.line,
-                  ),
-                )
-              else
-                Icon(i, size: 21, color: on ? p.accentText : p.ink),
+              Icon(i, size: 21, color: on ? p.accentText : p.ink),
               Text(
                 t,
                 maxLines: 1,
@@ -378,39 +496,19 @@ class _Actions extends StatelessWidget {
         ),
       ),
     );
-    return ListenableBuilder(
-      listenable: app.saver,
-      builder: (context, _) {
-        final part = app.saver.part[v.id], saved = lib.saved[v.id]?.done ?? false;
-        return Row(
-          spacing: 8,
-          children: [
-            b(
-              lib.isLater(v.id) ? PhFill.clock : Ph.clock,
-              lib.isLater(v.id) ? 'Saved' : 'Later',
-              () => lib.setLater(v, !lib.isLater(v.id)),
-              on: lib.isLater(v.id),
-            ),
-            b(Ph.headphones, 'Listen only', () => ctl.setListening(!ctl.listening), on: ctl.listening),
-            if (!v.mine && !v.live)
-              b(
-                Ph.downloadSimple,
-                part != null ? '${(part * 100).round()}%' : (saved ? 'On device' : 'Download'),
-                () {
-                  if (part != null || saved) {
-                    app.saver.remove(v.id);
-                    ctl.say(saved ? 'Deleted from this device.' : 'Stopped.');
-                  } else {
-                    app.saver.save(v, ctl.quality ?? lib.settings.quality);
-                  }
-                },
-                on: saved,
-                progress: part,
-              ),
-            if (!v.mine) b(Ph.shareNetwork, 'Share', () => shareVideo(context, v, at: ctl.at > 5 ? ctl.at : 0)),
-          ],
-        );
-      },
+    return Row(
+      spacing: 8,
+      children: [
+        b(
+          lib.isLater(v.id) ? PhFill.clock : Ph.clock,
+          lib.isLater(v.id) ? 'Saved' : 'Later',
+          () => lib.setLater(v, !lib.isLater(v.id)),
+          on: lib.isLater(v.id),
+        ),
+        b(Ph.headphones, 'Listen only', () => ctl.setListening(!ctl.listening), on: ctl.listening),
+        b(Ph.playlist, 'Playlist', () => showPlaylists(context, v)),
+        if (!v.mine) b(Ph.shareNetwork, 'Share', () => shareVideo(context, v, at: ctl.at > 5 ? ctl.at : 0)),
+      ],
     );
   }
 }
@@ -830,7 +928,7 @@ class _CommentsState extends State<_Comments> {
                     ],
                     if (c.repliesToken != null)
                       TextLink(
-                        open == null ? '${c.replies} ${c.replies == 1 ? 'answer' : 'answers'}' : 'Hide the answers',
+                        open == null ? '${c.replies} ${c.replies == 1 ? 'reply' : 'replies'}' : 'Hide the replies',
                         onTap: () async {
                           if (open != null) {
                             setState(() => _replies.remove(c.id));

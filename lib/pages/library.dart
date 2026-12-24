@@ -11,12 +11,16 @@ import 'package:yf_kit/yf_kit.dart';
 import '../core/failure.dart';
 import '../core/say.dart';
 import '../ui/app.dart';
+import '../data/library.dart';
 import '../ui/bits.dart';
+import '../ui/download.dart';
 import '../ui/menu.dart';
+import '../ui/pieces.dart';
 import '../ui/sheets.dart';
 import '../youtube/models.dart';
+import 'channels.dart';
+import 'history.dart';
 import 'playlist.dart';
-import 'search.dart' show ChannelRow, YfScrollChips;
 
 /// Videos that wait, like tabs in a browser.
 class TabsPage extends StatelessWidget {
@@ -28,414 +32,486 @@ class TabsPage extends StatelessWidget {
       listenable: Listenable.merge([lib, app.ctl]),
       builder: (context, _) => SafeArea(
         bottom: false,
-        child: CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(20, 14, 20, bottomRoom(context)),
-              sliver: SliverMainAxisGroup(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 6,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text('Open videos', style: YfType.headline.copyWith(color: c.ink)),
-                              ),
-                              if (lib.open.isNotEmpty)
-                                TextLink(
-                                  'Close all',
-                                  onTap: () {
-                                    final old = [...lib.open];
-                                    lib.open.clear();
-                                    lib.save();
-                                    app.ctl.say(
-                                      '${old.length} closed.',
-                                      action: 'Undo',
-                                      run: () {
-                                        lib.open.addAll(old);
-                                        lib.save();
-                                      },
-                                    );
-                                  },
+        child: ToTop(
+          tab: 2,
+          builder: (top) => CustomScrollView(
+            controller: top,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(20, 14, 20, bottomRoom(context)),
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 6,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text('Open videos', style: YfType.headline.copyWith(color: c.ink)),
                                 ),
-                            ],
-                          ),
-                          Text(
-                            'Like in a browser. Each one stays where you stopped.',
-                            style: YfType.caption.copyWith(color: c.inkSoft),
-                          ),
-                        ],
+                                if (lib.open.isNotEmpty)
+                                  TextLink(
+                                    'Close all',
+                                    onTap: () {
+                                      final old = [...lib.open];
+                                      lib.open.clear();
+                                      lib.save();
+                                      app.ctl.say(
+                                        '${old.length} closed.',
+                                        action: 'Undo',
+                                        run: () {
+                                          lib.open.addAll(old);
+                                          lib.save();
+                                        },
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                            Text(
+                              'Like in a browser. Each one stays where you stopped.',
+                              style: YfType.caption.copyWith(color: c.inkSoft),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  if (lib.open.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: YfEmpty(
-                        icon: Ph.squaresFour,
-                        title: 'No open videos.',
-                        detail: 'Everything you start waits here until you close it. Hold any video to put it here for later.',
+                    if (lib.open.isEmpty)
+                      const SliverToBoxAdapter(
+                        child: YfEmpty(
+                          icon: Ph.squaresFour,
+                          title: 'No open videos.',
+                          detail: 'Everything you start waits here until you close it. Hold any video to put it here for later.',
+                        ),
                       ),
-                    ),
-                  SliverGrid.builder(
-                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 260,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: 1.17,
-                    ),
-                    itemCount: lib.open.length,
-                    itemBuilder: (context, i) {
-                      final v = lib.open[lib.open.length - 1 - i];
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 7,
-                        children: [
-                          Stack(
-                            children: [
-                              YfPress(
-                                onTap: () => app.ctl.open(v),
-                                onLongPress: () => showVideoMenu(context, v),
-                                radius: 18,
-                                label: 'Play ${app.rules.title(v)}',
-                                child: VideoThumb(v, radius: 18),
-                              ),
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: YfPress(
-                                  onTap: () => lib.closeTab(v.id),
-                                  label: 'Close',
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(10, 6, 6, 10),
-                                    child: Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: const BoxDecoration(color: Color(0xCC0B0C0D), shape: BoxShape.circle),
-                                      child: const Icon(Ph.x, size: 15, color: Colors.white),
+                    SliverGrid.builder(
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 260,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 14,
+                        childAspectRatio: 1.17,
+                      ),
+                      itemCount: lib.open.length,
+                      itemBuilder: (context, i) {
+                        final v = lib.open[lib.open.length - 1 - i];
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 7,
+                          children: [
+                            Stack(
+                              children: [
+                                YfPress(
+                                  onTap: () => app.ctl.open(v),
+                                  onLongPress: () => showVideoMenu(context, v),
+                                  radius: 18,
+                                  label: 'Play ${app.rules.title(v)}',
+                                  child: VideoThumb(v, radius: 18),
+                                ),
+                                Positioned(
+                                  top: 0,
+                                  right: 0,
+                                  child: YfPress(
+                                    onTap: () => lib.closeTab(v.id),
+                                    label: 'Close',
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(10, 6, 6, 10),
+                                      child: Container(
+                                        width: 28,
+                                        height: 28,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xCC0B0C0D),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Ph.x, size: 15, color: Colors.white),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          Expanded(
-                            child: Text(
-                              app.rules.title(v),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: YfType.strong.copyWith(
-                                fontSize: 14,
-                                color: v.id == app.ctl.video?.id ? c.accentText : c.ink,
+                              ],
+                            ),
+                            Expanded(
+                              child: Text(
+                                app.rules.title(v),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: YfType.strong.copyWith(
+                                  fontSize: 14,
+                                  color: v.id == app.ctl.video?.id ? c.accentText : c.ink,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-enum _Shelf { later, lists, saved, follows, history, files }
-
-class LibraryPage extends StatefulWidget {
+/// Everything that is the person's own. What was watched and who is followed come first.
+class LibraryPage extends StatelessWidget {
   const LibraryPage({super.key});
-  @override
-  State<LibraryPage> createState() => _LibraryPageState();
-}
-
-class _LibraryPageState extends State<LibraryPage> {
-  _Shelf _s = _Shelf.later;
-  String _q = '';
 
   @override
   Widget build(BuildContext context) {
-    final app = context.app, lib = app.lib, c = context.yf;
+    final app = context.app, lib = app.lib, p = context.yf;
     return ListenableBuilder(
-      listenable: Listenable.merge([lib, app.saver]),
-      builder: (context, _) => SafeArea(
-        bottom: false,
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 14,
-                children: [
+      listenable: Listenable.merge([lib, app.saver, app.feeds]),
+      builder: (context, _) {
+        final seen = lib.history.take(14).toList(), now = channelsNow(context);
+        final done = lib.saved.values.where((s) => s.done).length, going = app.saver.part;
+        final secs = lib.later.fold(0, (a, v) => a + (v.seconds ?? 0));
+        Widget quiet(String t) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+          child: Text(t, style: YfType.body.copyWith(color: p.inkSoft)),
+        );
+        return SafeArea(
+          bottom: false,
+          child: ToTop(
+            tab: 3,
+            builder: (c) => ListView(
+              controller: c,
+              padding: EdgeInsets.only(top: 14, bottom: bottomRoom(context)),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                  child: Text('Library', style: YfType.headline.copyWith(color: p.ink)),
+                ),
+                Head('History', inset: 20, onTap: () => openPage(context, const HistoryPage())),
+                if (seen.isEmpty)
+                  quiet('What you watch shows up here.')
+                else
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                    child: Text('Library', style: YfType.headline.copyWith(color: c.ink)),
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Rail(height: 166, count: seen.length, builder: (_, i) => RailVideo(seen[i].video)),
                   ),
-                  YfScrollChips<_Shelf>(
-                    value: _s,
-                    choices: const [
-                      YfChoice(_Shelf.later, 'Watch later', icon: Ph.clock),
-                      YfChoice(_Shelf.lists, 'Playlists', icon: Ph.playlist),
-                      YfChoice(_Shelf.saved, 'Saved', icon: Ph.downloadSimple),
-                      YfChoice(_Shelf.follows, 'Channels', icon: Ph.users),
-                      YfChoice(_Shelf.history, 'History', icon: Ph.clockCounterClockwise),
-                      YfChoice(_Shelf.files, 'My files', icon: Ph.folder),
-                    ],
-                    onChanged: (s) => setState(() {
-                      _s = s;
-                      _q = '';
-                    }),
+                const SizedBox(height: 14),
+                Head('Channels', inset: 20, onTap: () => openPage(context, const ChannelsPage())),
+                if (lib.follows.isEmpty)
+                  quiet('Channels you follow show up here.')
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: FaceRail(now.order.take(24).toList(), fresh: now.fresh),
                   ),
-                ],
-              ),
-            ),
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, bottomRoom(context)),
-              sliver: SliverConstrainedCrossAxis(
-                maxExtent: 760,
-                sliver: switch (_s) {
-                  _Shelf.later => _later(context),
-                  _Shelf.lists => _lists(context),
-                  _Shelf.saved => _saved(context),
-                  _Shelf.follows => _follows(context),
-                  _Shelf.history => _history(context),
-                  _Shelf.files => const FilesShelf(),
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _note(String t) => SliverToBoxAdapter(
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(t, style: YfType.caption.copyWith(color: context.yf.inkSoft)),
-    ),
-  );
-
-  Widget _find(String hint) => SliverToBoxAdapter(
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: YfField(
-        key: ValueKey(_s),
-        hint: hint,
-        icon: Ph.magnifyingGlass,
-        onPage: true,
-        onChanged: (t) => setState(() => _q = t.trim().toLowerCase()),
-      ),
-    ),
-  );
-
-  Widget _rows(List<Video> v, {String Function(int i)? line, Widget Function(int i)? trailing}) => SliverList.separated(
-    itemCount: v.length,
-    separatorBuilder: (_, _) => const SizedBox(height: 12),
-    itemBuilder: (_, i) => VideoRow(v[i], line: line?.call(i), trailing: trailing?.call(i)),
-  );
-
-  Widget _later(BuildContext context) {
-    final lib = context.app.lib, l = lib.later;
-    if (l.isEmpty)
-      return const SliverToBoxAdapter(
-        child: YfEmpty(
-          icon: Ph.clock,
-          title: 'Nothing waits here.',
-          detail: 'Tap “Later” under a video, or hold it in any list.',
-        ),
-      );
-    final secs = l.fold(0, (a, v) => a + (v.seconds ?? 0));
-    return SliverMainAxisGroup(
-      slivers: [
-        _note('${l.length} ${l.length == 1 ? 'video' : 'videos'}${secs > 0 ? ', ${longTime(secs)} in total' : ''}'),
-        _rows(l),
-      ],
-    );
-  }
-
-  Widget _lists(BuildContext context) {
-    final lib = context.app.lib, c = context.yf;
-    return SliverList.list(
-      children: [
-        for (final l in lib.lists)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: YfCard(
-              onTap: () => openPage(context, PlaylistPage.mine(l)),
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                spacing: 12,
-                children: [
-                  SizedBox(
-                    width: 112,
-                    child: l.videos.isEmpty
-                        ? AspectRatio(
-                            aspectRatio: 16 / 9,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(14)),
-                              child: Icon(Ph.playlist, color: c.accentText),
-                            ),
-                          )
-                        : VideoThumb(l.videos.first, radius: 14),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 3,
-                      children: [
-                        Text(
-                          l.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: YfType.title.copyWith(color: c.ink),
+                const SizedBox(height: 18),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: YfCard.rows([
+                        YfRow(
+                          icon: Ph.clock,
+                          title: 'Watch later',
+                          detail: lib.later.isEmpty
+                              ? 'Nothing waits'
+                              : '${_videos(lib.later.length)}${secs > 0 ? ', ${longTime(secs)}' : ''}',
+                          onTap: () => openPage(context, const LaterPage()),
                         ),
-                        Text('${l.videos.length} videos', style: YfType.caption.copyWith(color: c.inkSoft)),
-                      ],
+                        YfRow(
+                          icon: Ph.downloadSimple,
+                          title: 'Downloads',
+                          detail: going.isNotEmpty
+                              ? 'Downloading, ${(going.values.reduce((a, b) => a + b) / going.length * 100).round()}%'
+                              : app.saver.trouble.isNotEmpty
+                              ? 'One of them stopped'
+                              : done == 0
+                              ? 'For when there is no internet'
+                              : '${_videos(done)}, ${size(app.saver.bytes)}',
+                          onTap: () => openPage(context, const DownloadsPage()),
+                        ),
+                        YfRow(
+                          icon: Ph.folder,
+                          title: 'My files',
+                          detail: 'Videos that are already yours',
+                          onTap: () => openPage(context, const FilesPage()),
+                        ),
+                      ]),
                     ),
                   ),
-                  Icon(Ph.caretRight, size: 17, color: c.inkFaint),
-                ],
-              ),
+                ),
+                const SizedBox(height: 14),
+                Head(
+                  'Playlists',
+                  inset: 20,
+                  trailing: YfIconButton(
+                    icon: Ph.plus,
+                    label: 'New playlist',
+                    onTap: () => openSheet<void>(
+                      context,
+                      builder: (sheet) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 12,
+                        children: [
+                          Text('New playlist', style: YfType.heading.copyWith(color: sheet.yf.ink)),
+                          NewList(
+                            focus: true,
+                            onNamed: (n) {
+                              lib.addList(n);
+                              Navigator.pop(sheet);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (lib.lists.isEmpty)
+                  quiet('Make one with the plus.')
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Rail(height: 158, count: lib.lists.length, builder: (_, i) => _ListTile(lib.lists[i])),
+                  ),
+              ],
             ),
           ),
-        NewList(onNamed: lib.addList),
-      ],
+        );
+      },
     );
   }
+}
 
-  Widget _saved(BuildContext context) {
-    final app = context.app, lib = app.lib, s = app.saver, c = context.yf;
-    final done = lib.saved.values.where((x) => x.done).toList()..sort((a, b) => b.at.compareTo(a.at));
-    if (done.isEmpty && s.part.isEmpty && s.trouble.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: YfEmpty(
-          icon: Ph.downloadSimple,
-          title: 'Nothing saved yet.',
-          detail: 'Tap “Download” under a video. It plays without internet then, for as long as you keep it.',
-        ),
-      );
-    }
-    return SliverMainAxisGroup(
-      slivers: [
-        if (done.isNotEmpty) _note('${done.length} ${done.length == 1 ? 'video' : 'videos'}, ${size(s.bytes)}'),
-        SliverList.list(
+String _videos(int n) => '$n ${n == 1 ? 'video' : 'videos'}';
+
+/// A playlist with its first picture, and the edges of two more behind it.
+class _ListTile extends StatelessWidget {
+  const _ListTile(this.l);
+  final Playlist l;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.yf;
+    Widget edge(double inset, double alpha) => Container(
+      height: 5,
+      margin: EdgeInsets.symmetric(horizontal: inset),
+      decoration: BoxDecoration(
+        color: p.inkFaint.withValues(alpha: alpha),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+      ),
+    );
+    return SizedBox(
+      width: 172,
+      child: YfPress(
+        onTap: () => openPage(context, PlaylistPage.mine(l)),
+        radius: 16,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final e in s.part.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: YfCard(
-                  progress: e.value,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          lib.seen[e.key]?.video.title ?? 'A video',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: YfType.strong.copyWith(color: c.ink),
-                        ),
-                      ),
-                      Text('${(e.value * 100).round()}%', style: YfType.number.copyWith(color: c.ink)),
-                      YfIconButton(icon: Ph.x, label: 'Stop', onTap: () => s.remove(e.key)),
-                    ],
-                  ),
+            edge(24, 0.35),
+            const SizedBox(height: 2),
+            edge(12, 0.6),
+            const SizedBox(height: 2),
+            if (l.videos.isEmpty)
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(16)),
+                  child: Icon(Ph.playlist, color: p.inkSoft),
                 ),
+              )
+            else
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: AspectRatio(aspectRatio: 16 / 9, child: Pic(l.videos.first.thumb)),
               ),
-            for (final e in s.trouble.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: YfCard(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(e.value.say, style: YfType.body.copyWith(color: c.warn)),
-                      ),
-                      YfIconButton(icon: Ph.x, label: 'All right', onTap: () => s.remove(e.key)),
-                    ],
-                  ),
-                ),
-              ),
+            const SizedBox(height: 7),
+            Text(
+              l.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: YfType.strong.copyWith(fontSize: 14, color: p.ink),
+            ),
+            Text(_videos(l.videos.length), style: YfType.caption.copyWith(color: p.inkSoft)),
           ],
         ),
-        _rows(
-          [for (final x in done) x.video],
-          line: (i) =>
-              '${size(done[i].bytes)}, ${qualityText(rung(done[i].picture?.width ?? 0, done[i].picture?.height ?? 0))}',
-        ),
-      ],
+      ),
     );
   }
+}
 
-  Widget _follows(BuildContext context) {
-    final lib = context.app.lib;
-    if (lib.follows.isEmpty)
-      return const SliverToBoxAdapter(
-        child: YfEmpty(icon: Ph.users, title: 'You follow nobody yet.', detail: 'Tap “Follow” under a video.'),
-      );
-    final l = _q.isEmpty ? lib.follows : lib.follows.where((c) => c.name.toLowerCase().contains(_q)).toList();
-    return SliverMainAxisGroup(
-      slivers: [
-        if (lib.follows.length > 8) _find('Find one of ${lib.follows.length} channels'),
-        SliverList.separated(
-          itemCount: l.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (_, i) => ChannelRow(l[i]),
-        ),
-      ],
-    );
-  }
+class LaterPage extends StatelessWidget {
+  const LaterPage({super.key});
 
-  Widget _history(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
     final app = context.app, lib = app.lib;
-    final all = lib.history;
-    if (all.isEmpty)
-      return const SliverToBoxAdapter(
-        child: YfEmpty(
-          icon: Ph.clockCounterClockwise,
-          title: 'Nothing watched yet.',
-          detail: 'What you watch is remembered here, on this device.',
-        ),
-      );
-    final l = _q.isEmpty
-        ? all
-        : all.where((s) => '${s.video.title} ${s.video.channel}'.toLowerCase().contains(_q)).toList();
-    return SliverMainAxisGroup(
-      slivers: [
-        _find('Find something you watched'),
-        SliverToBoxAdapter(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: TextLink(
-              'Forget all of it',
-              onTap: () async {
-                if (await ask(
-                  context,
-                  title: 'Forget what you watched?',
-                  text: 'Where you stopped goes too. Playlists and channels stay.',
-                  yes: 'Forget it',
-                ))
-                  lib.clearHistory();
-              },
+    return ListenableBuilder(
+      listenable: lib,
+      builder: (context, _) {
+        final l = lib.later, secs = l.fold(0, (a, v) => a + (v.seconds ?? 0));
+        return ShelfPage(
+          title: '',
+          glow: l.firstOrNull?.thumb,
+          slivers: [
+            SliverToBoxAdapter(
+              child: CoverHead(
+                title: 'Watch later',
+                facts: l.isEmpty
+                    ? 'Nothing waits here'
+                    : '${_videos(l.length)}${secs > 0 ? ', ${longTime(secs)}' : ''}',
+                videos: l,
+              ),
             ),
-          ),
-        ),
-        _rows(
-          [for (final s in l) s.video],
-          line: (i) => '${l[i].done ? 'Finished' : 'Stopped at ${clock(l[i].pos)}'}, ${ago(l[i].at)}',
-          trailing: (i) =>
-              YfIconButton(icon: Ph.x, label: 'Forget this one', onTap: () => lib.forgetSeen(l[i].video.id)),
-        ),
-      ],
+            if (l.isEmpty)
+              const SliverToBoxAdapter(
+                child: YfEmpty(
+                  icon: Ph.clock,
+                  title: 'For when there is time.',
+                  detail: 'Tap “Later” under a video, or hold it in any list.',
+                ),
+              )
+            else ...[
+              SliverList.separated(
+                itemCount: l.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                itemBuilder: (_, i) {
+                  final v = l[i];
+                  return SwipeAway(
+                    id: v.id,
+                    label: 'Take out',
+                    onGone: () {
+                      lib.setLater(v, false);
+                      app.ctl.say('Taken out.', action: 'Undo', run: () => lib.setLater(v, true));
+                    },
+                    child: VideoRow(v),
+                  );
+                },
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
+}
+
+class DownloadsPage extends StatelessWidget {
+  const DownloadsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app, lib = app.lib, s = app.saver, p = context.yf;
+    return ListenableBuilder(
+      listenable: Listenable.merge([lib, s]),
+      builder: (context, _) {
+        final all = lib.saved.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+        final done = all.where((x) => x.done).toList(), open = all.where((x) => !x.done).toList();
+        return ShelfPage(
+          title: '',
+          glow: done.firstOrNull?.video.thumb,
+          slivers: [
+            SliverToBoxAdapter(
+              child: CoverHead(
+                title: 'Downloads',
+                facts: done.isEmpty
+                    ? 'They play without internet'
+                    : '${_videos(done.length)}, ${size(s.bytes)} on this device',
+                videos: [for (final x in done) x.video],
+              ),
+            ),
+            if (all.isEmpty)
+              const SliverToBoxAdapter(
+                child: YfEmpty(
+                  icon: Ph.downloadSimple,
+                  title: 'Ready for the train.',
+                  detail: 'Tap “Download” under a video, and choose the quality or only the sound.',
+                ),
+              ),
+            SliverList.list(
+              children: [
+                for (final x in open)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: YfPress(
+                      onTap: () => showDownload(context, x.video),
+                      radius: 18,
+                      color: p.surface,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Row(
+                          spacing: 12,
+                          children: [
+                            SizedBox(width: 104, child: VideoThumb(x.video, radius: 12)),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 6,
+                                children: [
+                                  Text(
+                                    app.rules.title(x.video),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: YfType.strong.copyWith(color: p.ink),
+                                  ),
+                                  if (s.part[x.video.id] case final n?)
+                                    Going(n)
+                                  else
+                                    Text(
+                                      s.trouble[x.video.id]?.say ?? 'It waits. Tap to go on.',
+                                      style: YfType.caption.copyWith(color: p.inkSoft),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            YfIconButton(icon: Ph.x, label: 'Stop', onTap: () => s.remove(x.video.id)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            SliverList.separated(
+              itemCount: done.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 14),
+              itemBuilder: (_, i) => SwipeAway(
+                id: done[i].video.id,
+                label: 'Delete',
+                onGone: () => s.remove(done[i].video.id),
+                child: VideoRow(
+                  done[i].video,
+                  line: [
+                    if (done[i].video.channel.isNotEmpty) done[i].video.channel,
+                    savedAs(done[i]),
+                    size(done[i].bytes),
+                  ].join(', '),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class FilesPage extends StatelessWidget {
+  const FilesPage({super.key});
+  @override
+  Widget build(BuildContext context) => const ShelfPage(
+    title: '',
+    slivers: [
+      SliverToBoxAdapter(
+        child: CoverHead(title: 'My files', facts: 'They are only read, never moved or changed', videos: []),
+      ),
+      FilesShelf(),
+    ],
+  );
 }
 
 /// The person's own files. They are only read, never moved or changed.

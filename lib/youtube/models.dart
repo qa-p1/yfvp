@@ -40,6 +40,9 @@ class Video {
 
   bool get mine => file != null;
   String get thumb => 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
+
+  /// Shorts have an upright one.
+  String get thumbTall => 'https://i.ytimg.com/vi/$id/oar2.jpg';
   String get thumbBig => 'https://i.ytimg.com/vi/$id/hq720.jpg';
   Uri link([num at = 0]) => Uri.parse('https://youtu.be/$id${at >= 1 ? '?t=${at.floor()}' : ''}');
 

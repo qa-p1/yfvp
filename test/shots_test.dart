@@ -16,6 +16,11 @@ import 'package:yfvp/core/json.dart' hide find;
 import 'package:yfvp/data/library.dart';
 import 'package:yfvp/main.dart';
 import 'package:yfvp/pages/bring.dart';
+import 'package:yfvp/pages/channels.dart';
+import 'package:yfvp/pages/history.dart';
+import 'package:yfvp/pages/library.dart';
+import 'package:yfvp/pages/playlist.dart';
+import 'package:yfvp/ui/download.dart';
 import 'package:yfvp/pages/features.dart';
 import 'package:yfvp/pages/filters.dart';
 import 'package:yfvp/pages/playing.dart';
@@ -70,6 +75,9 @@ void main() {
           ),
           '/youtubei/v1/next' => web('${mai}5'),
           '/youtubei/v1/player' => web('${mai}1'),
+          '/youtubei/v1/browse'
+              when Platform.environment['YFVP_SHORTS'] != null && '${b?['params']}'.startsWith('EgZzaG9y') =>
+            jsonDecode(File(Platform.environment['YFVP_SHORTS']!).readAsStringSync()),
           '/youtubei/v1/browse' => web('youtubechannelextractor/kurzgesagt/generated_mock_1'),
           '/votes' => {'likes': 73113, 'dislikes': 2210},
           _ => null,
@@ -127,6 +135,17 @@ void main() {
       lib.groups.addAll([Group('Science', {}), Group('Cooking', {})]);
       lib.words.addAll(['prank', 'reaction']);
       app.feeds.show(found.followedBy(more.related).toList());
+      lib.searches.addAll(['vitamin d', 'how to fix a bike', 'lofi']);
+      for (final (i, v) in found.skip(2).take(4).indexed) {
+        lib.saved[v.id] = SavedVideo(
+          video: v,
+          at: now,
+          height: i == 1 ? 0 : 1080,
+          bytes: 84361446 ~/ (i + 1),
+          done: i < 3,
+        );
+      }
+      app.saver.part[found[5].id] = 0.43;
 
       final key = GlobalKey();
       await t.pumpWidget(RepaintBoundary(key: key, child: Yfvp(app)));
@@ -166,8 +185,19 @@ void main() {
       app.tab.value = 1;
       await settle();
       await shoot('search');
+      app.search.value = '';
+      t.state<EditableTextState>(find.byType(EditableText).first);
+      await t.enterText(find.byType(EditableText).first, '');
+      await shoot('searchpage');
       app.tab.value = 3;
       await shoot('library');
+      await page('history', const HistoryPage());
+      await page('channels', const ChannelsPage());
+      await page('allchannels', const AllChannelsPage());
+      await page('later', const LaterPage());
+      await page('downloads', const DownloadsPage());
+      await page('files', const FilesPage());
+      await page('list', PlaylistPage.mine(lib.lists.first));
       app.tab.value = 4;
       await shoot('you');
       await page('signin', const SignInPage());
@@ -181,11 +211,18 @@ void main() {
       openChannel(t.element(find.byType(VideoCard, skipOffstage: false).first), 'UCsXVk37bltHxD1rDPwtNM8Q');
       await settle();
       await shoot('channel');
+      await t.tap(find.text('Shorts').hitTestable());
+      await settle();
+      await shoot('shorts');
       app.nav.currentState!.popUntil((r) => r.isFirst);
       await t.runAsync(() => app.ctl.open(more.video));
       await settle(10);
       (app.ctl.engine! as FakeEngine).at.value = 175;
       await shoot('watch');
+      showDownload(t.element(find.byType(Stage)), app.ctl.video!);
+      await shoot('download');
+      Navigator.of(app.nav.currentContext!, rootNavigator: true).pop();
+      await settle(3);
       app.ctl.hold(2);
       await shoot('hold');
       app.ctl.keepHold();

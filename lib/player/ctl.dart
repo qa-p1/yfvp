@@ -18,6 +18,7 @@ import '../youtube/models.dart';
 import '../youtube/resolver.dart';
 import '../youtube/youtube.dart';
 import 'engine.dart';
+import '../data/saver.dart';
 import 'hls.dart';
 
 /// A short note over the video: "Skipped the intro", with a way back.
@@ -40,6 +41,7 @@ class Ctl extends ChangeNotifier {
     required this.rules,
     required this.web,
     required this.hls,
+    required this.saver,
     required this.account,
     required this.makeEngine,
   });
@@ -50,6 +52,7 @@ class Ctl extends ChangeNotifier {
   final Rules rules;
   final Web web;
   final LocalHls hls;
+  final Saver saver;
   final Account account;
   final Engine Function(Video v) makeEngine;
 
@@ -160,11 +163,15 @@ class Ctl extends ChangeNotifier {
       old?.at.removeListener(_tick);
       old?.playing.removeListener(_changed);
       old?.size.removeListener(_changed);
+      old?.waiting.removeListener(_changed);
+      old?.sideways.removeListener(_changed);
       unawaited(old?.close());
       engine = want;
       want.at.addListener(_tick);
       want.playing.addListener(_changed);
       want.size.addListener(_changed);
+      want.waiting.addListener(_changed);
+      want.sideways.addListener(_changed);
       want.onEnd = _ended;
       want.onError = _broke;
       want.onAsk = _asked;
@@ -186,13 +193,22 @@ class Ctl extends ChangeNotifier {
       if (v.file case final f?) {
         src = Source(url: f, start: start, rate: speed, play: play);
         unawaited(_ownCaptions(f, turn));
-      } else if (saved != null && saved.done && saved.picture != null && saved.sound != null) {
-        if (e.wantsOne) {
-          final u = await hls.open(saved.picture!, saved.sound!);
+      } else if (saved != null && saved.done && (saved.folder || saved.sound != null)) {
+        lines = await saver.words(v.id);
+        if (saved.folder) {
+          src = Source(url: '${await hls.openFolder(saver.folder(v.id))}', start: start, rate: speed, play: play);
+        } else if (e.wantsOne) {
+          final u = await hls.open(saved.picture, saved.sound!);
           if (u == null) throw const Failure('The saved file is damaged. Delete it and save it again.');
           src = Source(url: '$u', start: start, rate: speed, play: play);
         } else {
-          src = Source(url: saved.picture!.url, sound: saved.sound!.url, start: start, rate: speed, play: play);
+          src = Source(
+            url: (saved.picture ?? saved.sound!).url,
+            sound: saved.picture == null ? null : saved.sound!.url,
+            start: start,
+            rate: speed,
+            play: play,
+          );
         }
       } else {
         final st = await resolver.resolve(v.id);

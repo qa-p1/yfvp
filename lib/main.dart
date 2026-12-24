@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'pages/start.dart';
 import 'ui/app.dart';
 import 'ui/brand.dart';
+import 'ui/keyboard_away.dart';
 import 'ui/shell.dart';
 
 Future<void> main() async {
@@ -26,6 +27,7 @@ class Yfvp extends StatelessWidget {
       listenable: app.lib,
       builder: (context, _) => MaterialApp(
         title: 'yfvp',
+        navigatorObservers: [KeyboardAwayOnPages()],
         debugShowCheckedModeBanner: false,
         theme: lookOf(yfvp.light),
         darkTheme: lookOf(yfvp.dark),
@@ -39,7 +41,7 @@ class Yfvp extends StatelessWidget {
           value: Theme.of(context).brightness == Brightness.dark
               ? SystemUiOverlayStyle.light.copyWith(systemNavigationBarColor: Colors.transparent)
               : SystemUiOverlayStyle.dark.copyWith(systemNavigationBarColor: Colors.transparent),
-          child: child!,
+          child: KeyboardAway(child: child!),
         ),
         home: app.lib.settings.welcomed ? const Shell() : const StartPage(),
       ),

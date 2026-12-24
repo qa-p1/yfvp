@@ -10,7 +10,7 @@ import '../youtube/models.dart';
 import '../youtube/youtube.dart';
 import 'library.dart';
 
-/// One list on the home page.
+/// One list of videos that is made new from time to time.
 class FeedList {
   List<Video> videos = [];
   String? next;
@@ -18,13 +18,10 @@ class FeedList {
   bool loading = false;
   Failure? failure;
 
-  /// Why a video is in Discover.
-  final why = <String, String>{};
-
   bool get old => at == null || DateTime.now().difference(at!).inMinutes > 15;
 }
 
-enum FeedKind { following, mine, discover }
+enum FeedKind { following, mine }
 
 class Feeds extends ChangeNotifier {
   Feeds(this.yt, this.account, this.lib, this.store) {
@@ -67,8 +64,6 @@ class Feeds extends ChangeNotifier {
           f
             ..videos = p.videos
             ..next = p.next;
-        case FeedKind.discover:
-          await _discover(f);
       }
       f.at = DateTime.now();
     } on Failure catch (e) {
@@ -94,6 +89,8 @@ class Feeds extends ChangeNotifier {
         ..next = p.next;
     } on Failure catch (e) {
       f.failure = e;
+    } on Object catch (e) {
+      f.failure = Failure('That did not work.', why: '$e');
     }
     f.loading = false;
     notifyListeners();
@@ -145,48 +142,13 @@ class Feeds extends ChangeNotifier {
     );
   }
 
-  /// Made here, from what the person finished lately: what YouTube puts beside those videos, mixed. Nobody else learns of it.
-  Future<void> _discover(FeedList f) async {
-    final from = lib.history
-        .where((s) => s.part > 0.4 && !s.video.mine && !s.video.short)
-        .take(6)
-        .map((s) => s.video)
-        .toList();
-    final pages = await Future.wait([
-      for (final v in from)
-        yt
-            .about(v.id)
-            .then<List<Video>>(
-              (a) => a.related,
-              onError: (Object e) {
-                if (e is Failure && e.kind == Trouble.offline) throw e;
-                return const <Video>[];
-              },
-            ),
-    ]);
-    f.why.clear();
-    final out = <Video>[],
-        have = <String>{...from.map((v) => v.id), ...lib.seen.values.where((s) => s.done).map((s) => s.video.id)};
-    for (var row = 0; row < 12; row++) {
-      for (var i = 0; i < pages.length; i++) {
-        if (row >= pages[i].length) continue;
-        final v = pages[i][row];
-        if (!have.add(v.id)) continue;
-        f.why[v.id] = 'Because you watched “${from[i].title}”';
-        out.add(v);
-      }
-    }
-    f.videos = out.take(40).toList();
-  }
-
   void forget() {
     for (final f in lists.values) {
       f
         ..videos = []
         ..next = null
         ..at = null
-        ..failure = null
-        ..why.clear();
+        ..failure = null;
     }
     notifyListeners();
   }

@@ -10,6 +10,9 @@ class Settings {
   // Watching
   int quality = 1080;
   int qualityMobile = 720;
+
+  /// What was downloaded last. 0 is only the sound.
+  int downloadHeight = 1080;
   double speed = 1;
   double holdSpeed = 2;
   int jump = 10;
@@ -71,6 +74,7 @@ class Settings {
   J toJson() => {
     'quality': quality,
     'qualityMobile': qualityMobile,
+    'downloadHeight': downloadHeight,
     'speed': speed,
     'holdSpeed': holdSpeed,
     'jump': jump,
@@ -120,6 +124,7 @@ class Settings {
     double num_(String k, double old, double a, double b) => m[k] is num ? (m[k]! as num).toDouble().clamp(a, b) : old;
     quality = get('quality', quality);
     qualityMobile = get('qualityMobile', qualityMobile);
+    downloadHeight = get('downloadHeight', downloadHeight);
     speed = num_('speed', speed, 0.25, 4);
     holdSpeed = num_('holdSpeed', holdSpeed, 1.25, 4);
     jump = get('jump', jump).clamp(5, 60);

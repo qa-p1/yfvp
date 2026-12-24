@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
@@ -7,6 +9,7 @@ import '../data/rules.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
 import '../ui/menu.dart';
+import '../ui/pieces.dart';
 import '../ui/sheets.dart';
 import '../youtube/models.dart';
 import '../youtube/youtube.dart' show ChannelTab;
@@ -22,15 +25,30 @@ class ChannelPage extends StatefulWidget {
   State<ChannelPage> createState() => _ChannelPageState();
 }
 
+/// What was loaded for one tab, so going back and forth does not load it again.
+class _Shelf {
+  final items = <Object>[];
+  String? next;
+  Map<String, String> sorts = const {};
+  String sort = '';
+  bool busy = false, asked = false;
+  Failure? failure;
+}
+
 class _ChannelPageState extends State<ChannelPage> {
   late Channel _c = Channel(id: widget.id, name: widget.name ?? '', avatar: widget.avatar);
   ChannelTab _tab = ChannelTab.videos;
-  String _sort = 'Latest';
-  Map<String, String> _sorts = const {};
-  final _items = <Object>[];
-  String? _next;
-  bool _busy = false, _about = false;
-  Failure? _failure;
+  final _shelves = {for (final t in ChannelTab.values) t: _Shelf()};
+
+  final _scroll = ScrollController();
+
+  _Shelf get _s => _shelves[_tab]!;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -38,180 +56,201 @@ class _ChannelPageState extends State<ChannelPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  Future<void> _run(Future<void> Function() f) async {
-    if (_busy || !mounted) return;
+  Future<void> _run(_Shelf s, Future<void> Function() f) async {
+    if (s.busy || !mounted) return;
     setState(() {
-      _busy = true;
-      _failure = null;
+      s
+        ..busy = true
+        ..failure = null;
     });
     try {
       await f();
     } on Failure catch (e) {
-      _failure = e;
+      s.failure = e;
     } on Object catch (e) {
-      _failure = Failure('This channel does not want to load.', why: '$e');
+      s.failure = Failure('This channel does not want to load.', why: '$e');
     }
-    if (mounted) setState(() => _busy = false);
+    s.busy = false;
+    if (mounted) setState(() {});
   }
 
-  Future<void> _load() => _run(() async {
-    final r = await context.app.yt.channel(widget.id, tab: _tab);
-    _c = r.channel;
-    _sorts = r.sorts;
-    _sort = 'Latest';
-    _items
-      ..clear()
-      ..addAll(r.page.items);
-    _next = r.page.next;
-  });
+  Future<void> _load() {
+    final s = _s, tab = _tab;
+    s.asked = true;
+    return _run(s, () async {
+      final app = context.app;
+      final r = await app.yt.channel(widget.id, tab: tab);
+      _c = r.channel;
+      app.faces.learn(widget.id, r.channel.avatar);
+      s
+        ..sorts = r.sorts
+        ..sort = r.sorts.keys.firstOrNull ?? ''
+        ..next = r.page.next
+        ..items.clear()
+        ..items.addAll(r.page.items);
+    });
+  }
 
-  Future<void> _more(String token, {bool fresh = false}) => _run(() async {
-    final p = await context.app.yt.more(token, of: _c);
-    if (fresh) _items.clear();
-    _items.addAll(p.items);
-    _next = p.next;
-  });
+  Future<void> _more(String token, {bool fresh = false}) {
+    final s = _s;
+    if (fresh) s.items.clear();
+    return _run(s, () async {
+      final p = await context.app.yt.more(token, of: _c);
+      s
+        ..items.addAll(p.items)
+        ..next = p.next;
+    });
+  }
+
+  void _open(ChannelTab t) {
+    setState(() => _tab = t);
+    if (!_s.asked) _load();
+  }
+
+  static String _sortName(String s) => switch (s) {
+    'Latest' => 'Newest',
+    'Popular' => 'Most watched',
+    _ => s,
+  };
+
+  Future<void> _sortBy() => openSheet<void>(
+    context,
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        Text('Which first', style: YfType.heading.copyWith(color: sheet.yf.ink)),
+        YfCard.rows([
+          for (final e in _s.sorts.entries)
+            YfRow(
+              icon: e.key == _s.sort ? PhFill.checkCircle : Ph.circle,
+              title: _sortName(e.key),
+              trailing: const SizedBox(),
+              onTap: () {
+                Navigator.pop(sheet);
+                setState(() => _s.sort = e.key);
+                _more(e.value, fresh: true);
+              },
+            ),
+        ]),
+      ],
+    ),
+  );
+
+  void _about() => openSheet<void>(
+    context,
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Text(_c.name, style: YfType.heading.copyWith(color: sheet.yf.ink)),
+        LinkedText(_c.about),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app, lib = app.lib;
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
+      body: BackdropPage(
+        url: _c.banner ?? _c.avatar,
+        controller: _scroll,
         child: ListenableBuilder(
           listenable: lib,
           builder: (context, _) {
-            final hiddenChannel = lib.blocked.any((c) => c.id == widget.id);
-            final r = app.rules.sift(_items.whereType<Video>(), inChannel: true);
+            final s = _s, wide = context.yfWide;
+            final r = app.rules.sift(s.items.whereType<Video>(), inChannel: true);
             // The tab "Shorts" was opened on purpose, so they are shown there.
-            final videos = _tab == ChannelTab.shorts ? _items.whereType<Video>().toList() : r.show;
-            final lists = _items.whereType<ListInfo>().toList();
+            final videos = _tab == ChannelTab.shorts ? s.items.whereType<Video>().toList() : r.show;
+            final lists = s.items.whereType<ListInfo>().toList();
             return NotificationListener<ScrollNotification>(
               onNotification: (n) {
                 if (n.metrics.axis == Axis.vertical &&
                     n.metrics.extentAfter < 900 &&
-                    _next != null &&
-                    !_busy &&
-                    _failure == null)
-                  _more(_next!);
+                    s.next != null &&
+                    !s.busy &&
+                    s.failure == null)
+                  _more(s.next!);
                 return false;
               },
               child: CustomScrollView(
+                controller: _scroll,
                 slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 0), child: _top(context)),
+                  ),
+                  PinnedHeaderSliver(
+                    child: ColoredBox(
+                      color: p.bg,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 520),
+                            child: TextTabs<ChannelTab>(
+                              value: _tab,
+                              choices: const [
+                                (ChannelTab.videos, 'Videos'),
+                                (ChannelTab.shorts, 'Shorts'),
+                                (ChannelTab.live, 'Live'),
+                                (ChannelTab.lists, 'Playlists'),
+                              ],
+                              onChanged: _open,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(20, 6, 20, bottomRoom(context)),
                     sliver: SliverMainAxisGroup(
                       slivers: [
-                        SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: 14,
-                            children: [
-                              const YfTopBar(title: ''),
-                              Row(
-                                spacing: 14,
-                                children: [
-                                  Avatar(name: _c.name, url: _c.avatar, size: 68),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      spacing: 3,
-                                      children: [
-                                        Text(_c.name, style: YfType.heading.copyWith(color: p.ink)),
-                                        Text(
-                                          [
-                                            ?_c.handle,
-                                            if (_c.followers != null) '${count(_c.followers!)} followers',
-                                            if (_c.videos != null) '${_c.videos} videos',
-                                          ].join(', '),
-                                          style: YfType.caption.copyWith(color: p.inkSoft),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (_c.about.isNotEmpty)
-                                GestureDetector(
-                                  onTap: () => setState(() => _about = !_about),
-                                  child: _about
-                                      ? LinkedText(_c.about)
-                                      : Text(
-                                          _c.about.replaceAll('\n', ' '),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: YfType.body.copyWith(color: p.inkSoft),
-                                        ),
-                                ),
-                              Row(
-                                spacing: 8,
-                                children: [
-                                  Expanded(child: FollowButton(_c, on: lib.isFollowing(widget.id), expand: true)),
-                                  YfQuietButton(
-                                    label: hiddenChannel ? 'Show again' : 'Never show',
-                                    icon: hiddenChannel ? Ph.eye : Ph.eyeSlash,
-                                    expand: false,
-                                    onPage: true,
-                                    onTap: () => lib.block(_c, !hiddenChannel),
-                                  ),
-                                ],
-                              ),
-                              if (lib.isFollowing(widget.id)) _Groups(widget.id),
-                              YfChips<ChannelTab>(
-                                scroll: true,
-                                value: _tab,
-                                choices: const [
-                                  YfChoice(ChannelTab.videos, 'Videos'),
-                                  YfChoice(ChannelTab.live, 'Live'),
-                                  YfChoice(ChannelTab.shorts, 'Shorts'),
-                                  YfChoice(ChannelTab.lists, 'Playlists'),
-                                ],
-                                onChanged: (t) {
-                                  _tab = t;
-                                  _items.clear();
-                                  _next = null;
-                                  _sorts = const {};
-                                  _load();
-                                },
-                              ),
-                              if (_sorts.isNotEmpty)
-                                YfChips<String>(
-                                  scroll: true,
-                                  value: _sort,
-                                  choices: [
-                                    for (final s in _sorts.keys)
-                                      YfChoice(s, switch (s) {
-                                        'Latest' => 'Newest',
-                                        'Popular' => 'Most watched',
-                                        _ => s,
-                                      }),
-                                  ],
-                                  onChanged: (s) {
-                                    setState(() => _sort = s);
-                                    _more(_sorts[s]!, fresh: true);
-                                  },
-                                ),
-                              const SizedBox(),
-                            ],
-                          ),
-                        ),
+                        SliverToBoxAdapter(child: _order(context, videos)),
                         if (lists.isNotEmpty)
                           SliverList.separated(
                             itemCount: lists.length,
-                            itemBuilder: (_, i) => ListCard(lists[i]),
-                            separatorBuilder: (_, _) => const SizedBox(height: 10),
+                            itemBuilder: (_, i) => ListCard(lists[i], inChannel: true),
+                            separatorBuilder: (_, _) => const SizedBox(height: 14),
+                          )
+                        else if (_tab == ChannelTab.shorts)
+                          SliverGrid.builder(
+                            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: 150,
+                              crossAxisSpacing: 8,
+                              mainAxisSpacing: 8,
+                              childAspectRatio: 9 / 15,
+                            ),
+                            itemCount: videos.length,
+                            itemBuilder: (_, i) => ShortTile(videos[i]),
+                          )
+                        else if (wide)
+                          VideoGrid(count: videos.length, builder: (_, i) => VideoCard(videos[i], inChannel: true))
+                        else
+                          SliverList.separated(
+                            itemCount: videos.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 16),
+                            itemBuilder: (_, i) => VideoRow(videos[i], line: factsOf(videos[i], channel: false)),
                           ),
-                        VideoGrid(count: videos.length, builder: (_, i) => VideoCard(videos[i], inChannel: true)),
                         SliverToBoxAdapter(
-                          child: _failure != null
-                              ? TroubleCard(_failure!, again: _items.isEmpty ? _load : () => _more(_next!))
-                              : _busy
+                          child: s.failure != null
+                              ? TroubleCard(s.failure!, again: s.items.isEmpty ? _load : () => _more(s.next!))
+                              : s.busy || !s.asked
                               ? const Waiting()
-                              : _items.isEmpty
-                              ? const YfEmpty(
+                              : s.items.isEmpty
+                              ? YfEmpty(
                                   icon: Ph.filmStrip,
                                   title: 'Nothing here.',
-                                  detail: 'This channel has none of these.',
+                                  detail: switch (_tab) {
+                                    ChannelTab.live => 'This channel was never live.',
+                                    ChannelTab.shorts => 'This channel makes no Shorts.',
+                                    ChannelTab.lists => 'This channel made no playlists.',
+                                    ChannelTab.videos => 'This channel has no videos.',
+                                  },
                                 )
                               : r.hidden.isNotEmpty && _tab != ChannelTab.shorts
                               ? TextLink(
@@ -231,50 +270,225 @@ class _ChannelPageState extends State<ChannelPage> {
       ),
     );
   }
-}
 
-/// Which of the person's groups this channel is in.
-class _Groups extends StatelessWidget {
-  const _Groups(this.id);
-  final String id;
-
-  @override
-  Widget build(BuildContext context) {
-    final lib = context.app.lib;
-    final mine = lib.groups.where((g) => g.channels.contains(id)).map((g) => g.name).join(', ');
-    return TextLink(
-      mine.isEmpty ? 'Put in a group' : 'In: $mine',
-      onTap: () => openSheet<void>(
-        context,
-        builder: (sheet) => ListenableBuilder(
-          listenable: lib,
-          builder: (context, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              Text('Groups', style: YfType.heading.copyWith(color: context.yf.ink)),
-              Text('They stand as buttons over “Following”.', style: YfType.body.copyWith(color: context.yf.inkSoft)),
-              if (lib.groups.isNotEmpty)
-                YfCard.rows([
-                  for (final g in lib.groups)
-                    YfSwitchRow(
-                      icon: Ph.folder,
-                      title: g.name,
-                      detail: '${g.channels.length} channels',
-                      value: g.channels.contains(id),
-                      onChanged: (on) {
-                        on ? g.channels.add(id) : g.channels.remove(id);
-                        if (g.channels.isEmpty) lib.groups.remove(g);
-                        lib.save();
-                      },
-                    ),
-                ]),
-              NewGroup(id),
-            ],
-          ),
+  Widget _top(BuildContext context) {
+    final p = context.yf, lib = context.app.lib, on = lib.isFollowing(widget.id);
+    final facts = [
+      if (_c.followers != null) '${count(_c.followers!)} followers',
+      if (_c.videos != null) '${count(_c.videos!)} videos',
+    ].join(', ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        YfTopBar(
+          title: '',
+          actions: [
+            YfIconButton(
+              icon: Ph.magnifyingGlass,
+              label: 'Search in this channel',
+              onTap: () => openPage(context, ChannelSearch(_c)),
+            ),
+            YfIconButton(icon: Ph.dotsThree, label: 'More for this channel', onTap: () => showChannelMenu(context, _c)),
+          ],
         ),
+        const SizedBox(height: 6),
+        if (_c.banner != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(YfRadii.card),
+            child: AspectRatio(aspectRatio: context.yfWide ? 8 : 4.6, child: Pic(_c.banner)),
+          ),
+          const SizedBox(height: 16),
+        ],
+        Row(
+          spacing: 16,
+          children: [
+            Avatar(name: _c.name, url: _c.avatar, id: widget.id, size: 76),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 3,
+                children: [
+                  Text(
+                    _c.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: YfType.headline.copyWith(fontSize: 25, color: p.ink),
+                  ),
+                  if (_c.handle != null) Text(_c.handle!, style: YfType.strong.copyWith(fontSize: 14, color: p.ink)),
+                  if (facts.isNotEmpty) Text(facts, style: YfType.caption.copyWith(color: p.inkSoft)),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (_c.about.isNotEmpty)
+          YfPress(
+            onTap: _about,
+            radius: 12,
+            label: 'About this channel',
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                spacing: 6,
+                children: [
+                  Expanded(
+                    child: Text(
+                      _c.about.replaceAll(RegExp(r'\s+'), ' '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: YfType.body.copyWith(color: p.inkSoft),
+                    ),
+                  ),
+                  Text('More', style: YfType.strong.copyWith(fontSize: 14, color: p.ink)),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 14),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(child: FollowButton(_c, on: on, expand: true)),
+            if (on)
+              YfIconButton(
+                icon: lib.groups.any((g) => g.channels.contains(widget.id)) ? PhFill.folder : Ph.folderPlus,
+                label: 'Groups',
+                size: YfSize.quiet,
+                filled: true,
+                color: p.surface,
+                iconColor: p.ink,
+                onTap: () => showGroups(context, widget.id),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  /// What comes first, and a way to play all of it.
+  Widget _order(BuildContext context, List<Video> videos) {
+    final p = context.yf, s = _s;
+    if (s.sorts.length < 2 && videos.length < 2) return const SizedBox(height: 8);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          if (s.sorts.length > 1)
+            YfPress(
+              onTap: _sortBy,
+              radius: 12,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: YfSize.minTap),
+                child: Row(
+                  spacing: 5,
+                  children: [
+                    Text(_sortName(s.sort), style: YfType.strong.copyWith(color: p.ink)),
+                    Icon(Ph.caretDown, size: 15, color: p.inkSoft),
+                  ],
+                ),
+              ),
+            ),
+          const Spacer(),
+          if (videos.length > 1 && _tab != ChannelTab.shorts)
+            YfPress(
+              onTap: () {
+                final app = context.app;
+                app.lib.queue
+                  ..clear()
+                  ..addAll(videos.skip(1));
+                app.lib.save();
+                unawaited(app.ctl.open(videos.first));
+              },
+              radius: 12,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: YfSize.minTap),
+                child: Row(
+                  spacing: 7,
+                  children: [
+                    Icon(PhFill.play, size: 15, color: p.ink),
+                    Text('Play all', style: YfType.strong.copyWith(color: p.ink)),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
+}
+
+/// Looks only through the videos of one channel.
+class ChannelSearch extends StatefulWidget {
+  const ChannelSearch(this.c, {super.key});
+  final Channel c;
+  @override
+  State<ChannelSearch> createState() => _ChannelSearchState();
+}
+
+class _ChannelSearchState extends State<ChannelSearch> {
+  final _items = <Video>[];
+  String? _next;
+  String _asked = '';
+  bool _busy = false;
+  Failure? _failure;
+  int _turn = 0;
+
+  Future<void> _go(String q, {bool more = false}) async {
+    q = q.trim();
+    if (q.isEmpty || more && (_next == null || _busy)) return;
+    final turn = more ? _turn : ++_turn, yt = context.app.yt;
+    setState(() {
+      _busy = true;
+      _failure = null;
+      _asked = q;
+      if (!more) _items.clear();
+    });
+    try {
+      final p = more ? await yt.more(_next!, of: widget.c) : await yt.searchIn(widget.c, q);
+      if (turn != _turn) return;
+      _items.addAll(p.videos);
+      _next = p.videos.isEmpty ? null : p.next;
+    } on Failure catch (e) {
+      if (turn == _turn) _failure = e;
+    } on Object catch (e) {
+      if (turn == _turn) _failure = Failure('The search did not work.', why: '$e');
+    }
+    if (mounted && turn == _turn) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => ShelfPage(
+    title: widget.c.name,
+    onEnd: () => _go(_asked, more: true),
+    slivers: [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: YfField(
+            hint: 'Search in this channel',
+            icon: Ph.magnifyingGlass,
+            onPage: true,
+            autofocus: true,
+            keyboard: TextInputType.webSearch,
+            onSubmitted: _go,
+          ),
+        ),
+      ),
+      SliverList.separated(
+        itemCount: _items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 16),
+        itemBuilder: (_, i) => VideoRow(_items[i], line: factsOf(_items[i], channel: false)),
+      ),
+      SliverToBoxAdapter(
+        child: _failure != null
+            ? TroubleCard(_failure!, again: () => _go(_asked))
+            : _busy
+            ? const Waiting()
+            : _asked.isNotEmpty && _items.isEmpty
+            ? const YfEmpty(icon: Ph.magnifyingGlass, title: 'Nothing is called that.', detail: 'Try fewer words.')
+            : const SizedBox(),
+      ),
+    ],
+  );
 }

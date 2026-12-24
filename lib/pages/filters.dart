@@ -7,7 +7,7 @@ import '../ui/bits.dart';
 import '../youtube/extras.dart';
 import '../data/settings.dart';
 import '../youtube/models.dart';
-import 'playlist.dart' show bottomRoom;
+import '../ui/pieces.dart' show bottomRoom;
 
 /// A page of blocks that knows about the bar at the bottom.
 class Blocks extends StatelessWidget {

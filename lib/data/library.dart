@@ -314,6 +314,16 @@ class Library extends ChangeNotifier {
     save(history: true);
   }
 
+  void rememberSeen(Seen s) {
+    seen[s.video.id] = s;
+    // By time again, because the newest stands last.
+    final l = seen.entries.toList()..sort((a, b) => a.value.at.compareTo(b.value.at));
+    seen
+      ..clear()
+      ..addEntries(l);
+    save(history: true);
+  }
+
   void clearHistory() {
     seen.clear();
     searches.clear();
@@ -345,11 +355,13 @@ class Library extends ChangeNotifier {
   }
 }
 
-/// A video whose picture and sound lie on this device.
+/// A video whose picture and sound lie on this device, or are on their way.
 class SavedVideo {
   SavedVideo({
     required this.video,
     required this.at,
+    this.height = 1080,
+    this.folder = false,
     this.picture,
     this.sound,
     this.bytes = 0,
@@ -358,11 +370,19 @@ class SavedVideo {
   });
   final Video video;
   final DateTime at;
+
+  /// What was asked for. 0 is only the sound.
+  final int height;
+
+  /// True when it came in many small pieces, which lie in a folder of their own.
+  bool folder;
   Format? picture;
   Format? sound;
   int bytes;
   bool done;
-  final String text;
+  String text;
+
+  bool get onlySound => height == 0;
 
   static J _format(Format f) => {
     'itag': f.itag,
@@ -407,6 +427,8 @@ class SavedVideo {
     if (sound != null) 'sound': _format(sound!),
     'bytes': bytes,
     'done': done,
+    'height': height,
+    if (folder) 'folder': true,
     'text': text,
   };
 
@@ -420,6 +442,9 @@ class SavedVideo {
       sound: _read(m['sound']),
       bytes: asInt(m['bytes']) ?? 0,
       done: m['done'] == true,
+      // Those from before the choice were always whole videos.
+      height: asInt(m['height']) ?? 1080,
+      folder: m['folder'] == true,
       text: asStr(m['text']) ?? '',
     );
   }

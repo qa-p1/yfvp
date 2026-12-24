@@ -36,6 +36,7 @@ class YouTube {
     SearchOrder order = SearchOrder.best,
     SearchLength length = SearchLength.any,
     SearchAge age = SearchAge.any,
+    bool live = false,
   }) {
     final inner = <int>[
       if (age != SearchAge.any) ...[0x08, age.index + 1],
@@ -45,6 +46,7 @@ class YouTube {
         0x18,
         const [0, 1, 3, 2][length.index],
       ],
+      if (live) ...[0x40, 1],
     ];
     final by = const [0, 2, 3][order.index];
     return base64Encode([
@@ -61,9 +63,28 @@ class YouTube {
     SearchOrder order = SearchOrder.best,
     SearchLength length = SearchLength.any,
     SearchAge age = SearchAge.any,
+    bool live = false,
   }) async => readPage(
-    await tube.ask('search', {'query': q, 'params': searchParams(what: what, order: order, length: length, age: age)}),
+    await tube.ask('search', {
+      'query': q,
+      'params': searchParams(what: what, order: order, length: length, age: age, live: live),
+    }),
   );
+
+  /// Looks only through the videos of one channel.
+  Future<Page> searchIn(Channel c, String q) async =>
+      _own(readPage(await tube.ask('browse', {'browseId': c.id, 'params': 'EgZzZWFyY2jyBgQKAloA', 'query': q})), c);
+
+  /// The picture of a channel, and nothing else. The answer has 270 letters instead of half a million.
+  Future<String?> face(String id) async {
+    final j = await tube.ask(
+      'browse',
+      {'browseId': id},
+      query: {'fields': 'metadata(channelMetadataRenderer(avatar))'},
+    );
+    // It comes far larger than it is ever shown.
+    return picture(find(j['metadata'], 'avatar'))?.replaceFirst(RegExp(r'=s\d+-'), '=s176-');
+  }
 
   Future<Page> searchMore(String token) async => readPage(await tube.ask('search', {'continuation': token}));
 
