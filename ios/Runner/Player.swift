@@ -25,6 +25,7 @@ final class Player: NSObject {
   private var background = true
   private var autoPip = true
   private var listenOnly = false
+  private var pipOn = false
   private var info: [String: Any] = [:]
   private var artwork = ""
   private var jump = 10.0
@@ -140,7 +141,12 @@ final class Player: NSObject {
 
   private func session() {
     let s = AVAudioSession.sharedInstance()
-    try? s.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+    do {
+      try s.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+    } catch {
+      // Without this one the sound would stop with the screen.
+      try? s.setCategory(.playback, mode: .moviePlayback)
+    }
     try? s.setActive(true)
   }
 
@@ -286,13 +292,22 @@ final class Player: NSObject {
   }
 
   @objc private func wentAway() {
-    if pip?.isPictureInPictureActive == true || player.isExternalPlaybackActive { return }
-    if background {
-      // A picture nobody sees would stop the sound.
-      surface.playerLayer.player = nil
-    } else {
-      wanted = false
-      player.pause()
+    if player.isExternalPlaybackActive { return }
+    // The small window may just be opening. Taking the picture away now would close it, so look a moment later.
+    var rest = UIBackgroundTaskIdentifier.invalid
+    rest = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(rest) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
+      defer { UIApplication.shared.endBackgroundTask(rest) }
+      guard UIApplication.shared.applicationState == .background, !pipOn, pip?.isPictureInPictureActive != true else { return }
+      if !background {
+        wanted = false
+        player.pause()
+      } else if wanted, player.timeControlStatus == .paused {
+        // The system stopped it because of the picture. Without the picture the sound goes on.
+        surface.playerLayer.player = nil
+        session()
+        player.playImmediately(atRate: rate)
+      }
     }
   }
 
@@ -367,9 +382,12 @@ extension Player: FlutterStreamHandler {
 }
 
 extension Player: AVPictureInPictureControllerDelegate {
+  func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) { pipOn = true }
+
   func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) { send(["pip": true]) }
 
   func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+    pipOn = false
     send(["pip": false])
     // Closed with the cross while the phone shows something else: the person is done with it.
     if UIApplication.shared.applicationState == .background {
@@ -379,6 +397,7 @@ extension Player: AVPictureInPictureControllerDelegate {
   }
 
   func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+    pipOn = false
     send(["pip": false])
   }
 
