@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+
 import '../system/desk.dart';
 import '../ui/app.dart';
 import '../youtube/models.dart';
@@ -39,6 +41,15 @@ void smoke(App app) {
       'failure': ctl.failure == null ? null : '${ctl.failure!.say} ${ctl.failure!.why}',
       'keys': app.session != null,
     };
+    if (ctl.at < 2) {
+      r['playing'] = ctl.playing;
+      r['seen'] = '${WidgetsBinding.instance.lifecycleState}';
+      // Asked of the player itself. If even that has no answer, it hangs.
+      r['facts'] = await ctl.engine?.facts().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => {'it': 'does not answer'},
+      );
+    }
     if (app.device case final Desk d when Platform.environment.containsKey('YFVP_SMOKE_WINDOW')) {
       r['window'] = d.state;
       await show('window');

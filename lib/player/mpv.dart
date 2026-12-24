@@ -159,6 +159,7 @@ class MpvEngine extends Engine {
     await _set('audio-pitch-correction', 'yes');
     await _set('ytdl', 'no');
     if (Platform.environment['YFVP_AUDIO_OUT'] case final ao?) await _set('ao', ao);
+    if (Platform.environment['YFVP_MPV_LOG'] case final to?) await _set('log-file', to);
     await _p.open(
       Media(
         s.url,
@@ -174,6 +175,25 @@ class MpvEngine extends Engine {
     if (_away) await _set('vid', 'no');
     _tell();
   }
+
+  @override
+  Future<Map<String, String>> facts() async => {
+    if (_p.platform case final NativePlayer n)
+      for (final k in const [
+        'pause',
+        'core-idle',
+        'idle-active',
+        'paused-for-cache',
+        'seeking',
+        'eof-reached',
+        'time-pos',
+        'audio-pts',
+        'current-ao',
+        'vo-configured',
+        'demuxer-cache-time',
+      ])
+        k: await n.getProperty(k),
+  };
 
   @override
   Future<void> play() => _p.play();

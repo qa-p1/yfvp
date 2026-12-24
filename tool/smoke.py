@@ -94,6 +94,7 @@ def once(a):
     log = os.path.join(folder, "log.txt")
     env = dict(os.environ, YFVP_DIR=os.path.join(folder, "data"), YFVP_SMOKE=os.path.join(HERE, "smoke.mp4"), YFVP_SMOKE_OUT=out)
     env["YFVP_AUDIO_OUT"] = "null"  # machines that build have no loudspeaker
+    env["YFVP_MPV_LOG"] = mpv = os.path.join(folder, "mpv.txt")
     if a.window:
         env["YFVP_SMOKE_WINDOW"] = "1"
     why = None
@@ -141,6 +142,9 @@ def once(a):
     if why:
         with open(log, encoding="utf-8", errors="replace") as f:
             print(f.read()[-6000:])
+        if os.path.exists(mpv):
+            with open(mpv, encoding="utf-8", errors="replace") as f:
+                print("What the player wrote:", f.read()[-9000:], sep="\n")
         print("FAILED:", why)
         sys.exit(1)
     shutil.rmtree(folder, ignore_errors=True)

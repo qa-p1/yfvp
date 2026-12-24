@@ -50,6 +50,9 @@ abstract class Engine {
   void Function(Ask what, double to)? onAsk;
 
   Future<void> open(Source s);
+
+  /// What the player itself says about its state, for tool/smoke.py.
+  Future<Map<String, String>> facts() async => const {};
   Future<void> play();
   Future<void> pause();
   Future<void> seek(double to, {bool exact = true});
