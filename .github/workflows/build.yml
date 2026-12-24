@@ -117,14 +117,17 @@ jobs:
           codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$APP"
           mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname yfvp -srcfolder dmg -ov -format UDZO yfvp-macos.dmg
-      - name: Smoke test
-        timeout-minutes: 12
-        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --window --picture smoke-macos.png
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: yfvp-macos.dmg }
+      - name: It plays
+        timeout-minutes: 5
+        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 2 --seconds 60
+      - name: The whole screen and the small window
+        timeout-minutes: 5
+        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 90 --window --picture smoke-macos.png
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-macos, path: 'smoke-macos*', if-no-files-found: ignore }
-      - uses: actions/upload-artifact@v4
-        with: { name: macos, path: yfvp-macos.dmg }
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}

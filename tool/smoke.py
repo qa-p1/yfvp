@@ -43,6 +43,24 @@ def picture(path):
             print("No pictures here:", command[0], "does not answer.", flush=True)
 
 
+LIMIT = 3_000_000  # kB of memory. More is a leak, and would take the whole machine down with it.
+_told = [0.0]
+
+
+def use(pid):
+    """What yfvp takes of this Mac or Linux machine, said every five seconds. More than the limit is an answer too."""
+    if sys.platform == "win32" or time.monotonic() - _told[0] < 1:
+        return None
+    try:
+        memory, share = subprocess.run(["ps", "-o", "rss=,%cpu=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.split()
+    except (ValueError, subprocess.TimeoutExpired):
+        return None
+    if time.monotonic() - _told[0] >= 5:
+        _told[0] = time.monotonic()
+        print(f"  {time.strftime('%H:%M:%S')} {int(memory) // 1000} MB, {share} % of a processor", flush=True)
+    return f"yfvp took {int(memory) // 1000} MB of memory" if int(memory) > LIMIT else None
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("app")
@@ -80,7 +98,9 @@ def once(a):
         env["YFVP_SMOKE_WINDOW"] = "1"
     why = None
     with open(log, "wb") as to:
-        running = subprocess.Popen([os.path.abspath(a.app)], env=env, stdout=to, stderr=subprocess.STDOUT)
+        # Last in the queue for the processor: a machine without a graphics card must still answer while yfvp draws.
+        polite = [] if sys.platform == "win32" else ["nice", "-n", "15"]
+        running = subprocess.Popen([*polite, os.path.abspath(a.app)], env=env, stdout=to, stderr=subprocess.STDOUT)
         try:
             end = time.monotonic() + a.seconds
             while not os.path.exists(out):
@@ -90,8 +110,12 @@ def once(a):
                 if time.monotonic() > end:
                     why = f"nothing played within {a.seconds} seconds"
                     break
+                why = use(running.pid)
+                if why:
+                    break
                 for step in ("window", "full", "small", "again"):
                     if os.path.exists(f"{out}.{step}"):
+                        print("  " + step, flush=True)
                         time.sleep(0.6)
                         if a.picture:
                             picture(a.picture.replace(".png", f"-{step}.png"))
