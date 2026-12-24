@@ -5,11 +5,12 @@ import 'dart:io';
 import '../player/ctl.dart';
 import '../youtube/models.dart';
 
+final trying = Platform.environment.containsKey('YFVP_SMOKE') && Platform.environment.containsKey('YFVP_SMOKE_OUT');
+
 /// Plays one file and writes down what happened, when YFVP_SMOKE names one. tool/smoke.py starts a built yfvp that way, to know
 /// that its window opens and its player plays on every system.
 void smoke(Ctl ctl) {
-  final file = Platform.environment['YFVP_SMOKE'], out = Platform.environment['YFVP_SMOKE_OUT'];
-  if (file == null || out == null) return;
+  final file = Platform.environment['YFVP_SMOKE']!, out = Platform.environment['YFVP_SMOKE_OUT']!;
   unawaited(() async {
     await Future<void>.delayed(const Duration(milliseconds: 800));
     await ctl.open(Video(id: 'fsmoke', title: 'A moving picture', file: file));

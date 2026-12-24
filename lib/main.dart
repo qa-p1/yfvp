@@ -14,8 +14,9 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   final app = await App.start();
+  if (trying) app.lib.set((s) => s.welcomed = true);
   runApp(Yfvp(app));
-  smoke(app.ctl);
+  if (trying) smoke(app.ctl);
 }
 
 class Yfvp extends StatelessWidget {
