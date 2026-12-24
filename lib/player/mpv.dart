@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -35,7 +37,10 @@ class MpvEngine extends Engine {
   final Player _p = Player(
     configuration: const PlayerConfiguration(title: 'yfvp', bufferSize: 64 * 1024 * 1024),
   );
-  late final VideoController _c = VideoController(_p);
+  late final VideoController _c = VideoController(
+    _p,
+    configuration: VideoControllerConfiguration(enableHardwareAcceleration: _graphics),
+  );
   late final List<StreamSubscription<Object?>> _subs;
   final _fill = ValueNotifier(false);
   bool _opened = false;
@@ -61,6 +66,8 @@ class MpvEngine extends Engine {
     _opened = false;
     size.value = Size.zero;
     at.value = s.start;
+    // A file that is opened before mpv has a surface to draw on can stay without a picture for good.
+    await _c.platform.future.timeout(const Duration(seconds: 10));
     await _set('volume-max', '200');
     await _set('audio-pitch-correction', 'yes');
     await _set('ytdl', 'no');
@@ -125,3 +132,31 @@ class MpvEngine extends Engine {
     _p.dispose();
   }
 }
+
+/// media_kit ends the whole app on a Mac whose graphics card has no OpenGL for it, such as one in a virtual machine. This asks the
+/// same question first, and then the processor draws.
+final bool _graphics = () {
+  if (!Platform.isMacOS) return true;
+  final gl = DynamicLibrary.open('/System/Library/Frameworks/OpenGL.framework/OpenGL');
+  final choose = gl
+      .lookupFunction<
+        Int32 Function(Pointer<Int32>, Pointer<Pointer<Void>>, Pointer<Int32>),
+        int Function(Pointer<Int32>, Pointer<Pointer<Void>>, Pointer<Int32>)
+      >('CGLChoosePixelFormat');
+  final release = gl.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>(
+    'CGLReleasePixelFormat',
+  );
+  // The attributes of OpenGLHelpers.createPixelFormat in media_kit_video.
+  const wanted = [99, 0x3200, 73, 5, 8, 64, 58, 76, 96, 101, 0];
+  return using((a) {
+    final list = a<Int32>(wanted.length), format = a<Pointer<Void>>(), count = a<Int32>();
+    for (final (i, w) in wanted.indexed) {
+      list[i] = w;
+    }
+    format.value = nullptr;
+    choose(list, format, count);
+    if (format.value == nullptr) return false;
+    release(format.value);
+    return true;
+  });
+}();

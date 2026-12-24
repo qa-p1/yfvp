@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Starts a built yfvp and lets it play a small video: the window opens, the picture has its size, and the time moves.
 
-    tool/smoke.py <the app> [--picture shot.png] [--seconds 90]
+    tool/smoke.py <the app> [--picture shot.png] [--seconds 90] [--times 3]
 
 It has a library of its own in a folder of its own, never goes out to the internet, and ends the yfvp it started.
 """
@@ -41,7 +41,13 @@ def main():
     a.add_argument("app")
     a.add_argument("--picture")
     a.add_argument("--seconds", type=int, default=90)
+    a.add_argument("--times", type=int, default=3, help="a video that starts only most of the time shows up this way")
     a = a.parse_args()
+    for _ in range(a.times):
+        once(a)
+
+
+def once(a):
     folder = tempfile.mkdtemp(prefix="yfvp-smoke-")
     out = os.path.join(folder, "result.json")
     log = os.path.join(folder, "log.txt")
