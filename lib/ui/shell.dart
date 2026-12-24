@@ -354,7 +354,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                     Positioned(
                       left: 14,
                       right: 14,
-                      bottom: wide ? 26 : barBottom + 72 + (ctl.video != null ? 74 : 0),
+                      bottom: wide ? 26 : barBottom + 68 + (ctl.video != null ? 74 : 0),
                       child: Center(child: NoteBar(ctl.note)),
                     ),
                 ],
@@ -383,7 +383,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         : Rect.fromLTWH(left + (wide ? 14 : 0), top, roomW, wide ? min<double>(roomH, roomW * 9 / 16) : roomH);
     final bar = wide
         ? Rect.fromLTWH(s.width - 360, s.height - 86, 340, 66)
-        : Rect.fromLTWH(14, s.height - barBottom - 62 - 74, s.width - 28, 66);
+        : Rect.fromLTWH(14, s.height - barBottom - 58 - 74, s.width - 28, 66);
     final small = Rect.fromLTWH(bar.left + 7, bar.top + 7, 92, 52);
     return [
       // The page behind and below the video.
@@ -593,7 +593,7 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app;
     return Container(
-      height: 62,
+      height: 58,
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: p.surface,
@@ -606,27 +606,17 @@ class _Bar extends StatelessWidget {
             Expanded(
               child: YfPress(
                 onTap: () => onTab(i),
+                label: it.label,
                 radius: 18,
                 selected: tab == i,
                 color: tab == i ? p.accentSoft : null,
                 child: Stack(
                   children: [
                     Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 2,
-                        children: [
-                          Icon(
-                            tab == i ? _ShellState._filled[i] : it.icon,
-                            size: 21,
-                            color: tab == i ? p.accentText : p.inkSoft,
-                          ),
-                          Text(
-                            it.label,
-                            maxLines: 1,
-                            style: YfType.small.weight(600).copyWith(color: tab == i ? p.accentText : p.inkSoft),
-                          ),
-                        ],
+                      child: Icon(
+                        tab == i ? _ShellState._filled[i] : it.icon,
+                        size: 25,
+                        color: tab == i ? p.accentText : p.inkSoft,
                       ),
                     ),
                     if (i == 2)
@@ -635,7 +625,7 @@ class _Bar extends StatelessWidget {
                         builder: (_, _) => app.lib.open.isEmpty
                             ? const SizedBox()
                             : Align(
-                                alignment: const Alignment(0.55, -0.85),
+                                alignment: const Alignment(0.55, -0.75),
                                 child: Container(
                                   height: 16,
                                   constraints: const BoxConstraints(minWidth: 17),

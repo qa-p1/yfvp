@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yf_kit/yf_kit.dart';
 import 'package:yfvp/main.dart';
 import 'package:yfvp/ui/app.dart';
 import 'package:yfvp/ui/stage.dart';
@@ -157,7 +158,7 @@ void main() {
     await rest(t);
     expect(app.ctl.shown, isFalse);
     expect(app.ctl.playing, isTrue);
-    expect(find.text('Home').hitTestable(), findsOneWidget);
+    expect(find.byIcon(PhFill.house).hitTestable(), findsOneWidget);
     await t.tap(find.text('A video').hitTestable().last);
     await rest(t);
     expect(app.ctl.shown, isTrue);
