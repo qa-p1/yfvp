@@ -1,38 +1,38 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
-/// Your fav video player: raspberry.
+/// Your fav video player: black and white, so that the pictures are the only colour there is.
 const yfvp = YfBrand(
   name: 'yfvp',
   light: YfPalette(
     brightness: Brightness.light,
-    bg: Color(0xFFF5E8EC),
+    bg: Color(0xFFECEDEE),
     surface: Color(0xFFFFFFFF),
-    raised: Color(0xFFFBF2F5),
-    ink: Color(0xFF2A0B16),
-    inkSoft: Color(0xFF6D4653),
-    inkFaint: Color(0xFFA98491),
-    line: Color(0xFFE8D2DA),
-    accent: Color(0xFFD0184F),
+    raised: Color(0xFFF6F6F7),
+    ink: Color(0xFF121416),
+    inkSoft: Color(0xFF55595E),
+    inkFaint: Color(0xFF8F9499),
+    line: Color(0xFFD9DCDF),
+    accent: Color(0xFF16181B),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFFFCD8E2),
-    accentText: Color(0xFFA10F3B),
+    accentSoft: Color(0xFFE2E5E8),
+    accentText: Color(0xFF16181B),
     warn: Color(0xFF9A4600),
     warnSoft: Color(0xFFFFE7CE),
   ),
   dark: YfPalette(
     brightness: Brightness.dark,
-    bg: Color(0xFF16070C),
-    surface: Color(0xFF241018),
-    raised: Color(0xFF341A24),
-    ink: Color(0xFFFBEAEF),
-    inkSoft: Color(0xFFD2AAB7),
-    inkFaint: Color(0xFF8C6270),
-    line: Color(0xFF4D2A37),
-    accent: Color(0xFFFF86A5),
-    onAccent: Color(0xFF3A0616),
-    accentSoft: Color(0xFF5E1A32),
-    accentText: Color(0xFFFFB9CB),
+    bg: Color(0xFF0B0C0D),
+    surface: Color(0xFF17191B),
+    raised: Color(0xFF232629),
+    ink: Color(0xFFF2F4F6),
+    inkSoft: Color(0xFFA8AEB4),
+    inkFaint: Color(0xFF6A7076),
+    line: Color(0xFF30343A),
+    accent: Color(0xFFF2F4F6),
+    onAccent: Color(0xFF121416),
+    accentSoft: Color(0xFF33383D),
+    accentText: Color(0xFFF2F4F6),
     warn: Color(0xFFFFB36B),
     warnSoft: Color(0xFF472A12),
   ),
@@ -42,4 +42,4 @@ const yfvp = YfBrand(
 const sponsorYellow = Color(0xFFFFC94A);
 
 /// What lies over a picture is the same in light and dark.
-const overPicture = Color(0xCC14060C);
+const overPicture = Color(0xCC0B0C0D);

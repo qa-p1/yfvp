@@ -116,7 +116,7 @@ class VideoThumb extends StatelessWidget {
               right: inset,
               bottom: inset,
               child: v.live
-                  ? Tag('Live', color: p.isDark ? p.accentSoft : p.accent)
+                  ? const Tag('Live', icon: PhFill.broadcast)
                   : v.soon
                   ? Tag(v.atText ?? 'Soon')
                   : v.seconds != null
@@ -138,9 +138,11 @@ class VideoThumb extends StatelessWidget {
                   widthFactor: (seen!.done ? 1.0 : part).clamp(0.02, 1),
                   child: Container(
                     height: big ? 5 : 4,
-                    decoration: BoxDecoration(
-                      color: p.accent,
-                      borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
+                    decoration: const BoxDecoration(
+                      // Over a picture, so white in both looks, with a dark edge for white pictures.
+                      color: Colors.white,
+                      boxShadow: [BoxShadow(color: Color(0x99000000), blurRadius: 5)],
+                      borderRadius: BorderRadius.horizontal(right: Radius.circular(3)),
                     ),
                   ),
                 ),

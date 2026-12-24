@@ -18,6 +18,7 @@ import '../pages/you.dart';
 import '../player/ctl.dart';
 import 'app.dart';
 import 'bits.dart';
+import 'glow.dart';
 import 'menu.dart';
 import 'sheets.dart';
 import 'stage.dart';
@@ -94,7 +95,8 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     if (ctl.shown != _shown) {
       _shown = ctl.shown;
       _away = 0;
-      _shown ? FocusManager.instance.primaryFocus?.unfocus() : null;
+      // The keys belong to the player now, and the keyboard of a phone goes away.
+      if (_shown) _keys.requestFocus();
       _settle(_shown ? 1 : 0);
       _directions();
     }
@@ -366,7 +368,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   }
 
   List<Widget> _player(BuildContext context, Size s, bool wide, EdgeInsets pad, double barBottom) {
-    final p = context.yf, full = ctl.full;
+    final p = context.yf, full = ctl.full, glow = ctl.set.glow && !ctl.video!.mine;
     const side = 356.0;
     final left = wide ? YfSize.sidebar : 0.0, top = wide ? 14.0 : pad.top;
     final ar = ctl.size.isEmpty ? 16 / 9 : ctl.size.aspectRatio;
@@ -405,13 +407,27 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
           color: p.bg,
           child: Stack(
             children: [
-              if (ctl.set.glow && !ctl.video!.mine)
-                Positioned(top: 0, left: 0, right: 0, height: big.bottom + 140, child: _Glow(ctl.video!.thumb)),
+              if (glow) const Positioned.fill(child: Glow()),
               if (wide) ...[
-                Positioned(left: 0, right: side + 14, top: big.bottom, bottom: 0, child: const WatchBody(only: true)),
-                Positioned(right: 0, top: 0, bottom: 0, width: side, child: const WatchBody(only: false)),
+                Positioned(
+                  left: 0,
+                  right: side + 14,
+                  top: big.bottom,
+                  bottom: 0,
+                  child: Glow.through(context, on: glow, child: const WatchBody(only: true)),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: side,
+                  child: Glow.through(context, on: glow, child: const WatchBody(only: false)),
+                ),
               ] else
-                Positioned.fill(top: big.bottom, child: const WatchBody()),
+                Positioned.fill(
+                  top: big.bottom,
+                  child: Glow.through(context, on: glow, child: const WatchBody()),
+                ),
             ],
           ),
         ),
@@ -483,32 +499,6 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   }
 }
 
-class _Glow extends StatelessWidget {
-  const _Glow(this.url);
-  final String url;
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ClipRect(
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (r) => const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: [0.55, 1],
-          colors: [Colors.white, Color(0x00FFFFFF)],
-        ).createShader(r),
-        child: Opacity(
-          opacity: context.yf.isDark ? 0.42 : 0.3,
-          child: ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 42, sigmaY: 42, tileMode: TileMode.clamp),
-            child: Pic(url, empty: const SizedBox()),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 class _Mini extends StatelessWidget {
   const _Mini({
     required this.onOpen,
@@ -534,7 +524,7 @@ class _Mini extends StatelessWidget {
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(20),
-          boxShadow: const [BoxShadow(color: Color(0x33320519), blurRadius: 26, offset: Offset(0, 8))],
+          boxShadow: const [BoxShadow(color: Color(0x330C0E12), blurRadius: 26, offset: Offset(0, 8))],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(20),
@@ -608,7 +598,7 @@ class _Bar extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: const [BoxShadow(color: Color(0x29320519), blurRadius: 26, offset: Offset(0, 8))],
+        boxShadow: const [BoxShadow(color: Color(0x290C0E12), blurRadius: 26, offset: Offset(0, 8))],
       ),
       child: Row(
         children: [

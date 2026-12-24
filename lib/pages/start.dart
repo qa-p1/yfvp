@@ -106,8 +106,8 @@ class _RidgePainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     final w = s.width, h = s.height, u = min(w, h) / 100, x = t.value;
     Paint f(int color) => Paint()..color = Color(color);
-    c.drawRect(Offset.zero & s, f(0xFFF9B189));
-    c.drawCircle(Offset(w * 0.8, h * 0.27), 12 * u, f(0xFFFFE3A3));
+    c.drawRect(Offset.zero & s, f(0xFFD5D9DC));
+    c.drawCircle(Offset(w * 0.8, h * 0.27), 12 * u, f(0xFFFFFFFF));
     Path hill(double base, double height, double waves, double shift) {
       final p = Path()..moveTo(0, h);
       for (var i = 0; i <= 60; i++) {
@@ -126,7 +126,7 @@ class _RidgePainter extends CustomPainter {
         ..lineTo(top.dx, top.dy)
         ..lineTo(w * 1.1, h * 0.8)
         ..close(),
-      f(0xFFA9638C),
+      f(0xFF9DA3A8),
     );
     c.drawPath(
       Path()
@@ -139,7 +139,7 @@ class _RidgePainter extends CustomPainter {
         ..close(),
       f(0xFFFFFFFF),
     );
-    c.drawPath(hill(h * 0.72, h * 0.1, 5, 1), f(0xFF7C4577));
+    c.drawPath(hill(h * 0.72, h * 0.1, 5, 1), f(0xFF787F85));
     double ground(double a) => h * 0.86 - h * 0.09 * (0.5 + 0.5 * sin(a * 4 + 2));
     for (var i = 0; i < 7; i++) {
       final a = ((i / 6 - x * 0.4) % 1.2) - 0.1, y = ground(a) + 2 * u, k = (10 + i % 3 * 3) * u;
@@ -149,17 +149,17 @@ class _RidgePainter extends CustomPainter {
           ..lineTo(a * w + k * 0.4, y)
           ..lineTo(a * w - k * 0.4, y)
           ..close(),
-        f(0xFF3E1D4B),
+        f(0xFF2A2E32),
       );
     }
-    c.drawPath(hill(h * 0.86, h * 0.09, 4, 2), f(0xFF5A2F63));
-    c.drawRect(Rect.fromLTRB(0, h * 0.95, w, h), f(0xFF33183F));
+    c.drawPath(hill(h * 0.86, h * 0.09, 4, 2), f(0xFF50565B));
+    c.drawRect(Rect.fromLTRB(0, h * 0.95, w, h), f(0xFF33383D));
     // The walker.
     final a = 0.3 + 0.02 * sin(x * 2 * pi),
         step = sin(x * 2 * pi * 40),
         o = Offset(a * w, ground(a) + 1.5 * u - (step.abs()) * 0.8 * u);
     final leg = Paint()
-      ..color = const Color(0xFF2A1233)
+      ..color = const Color(0xFF121416)
       ..strokeWidth = 2.6 * u
       ..strokeCap = StrokeCap.round;
     c
@@ -170,28 +170,28 @@ class _RidgePainter extends CustomPainter {
           Rect.fromCenter(center: o - Offset(4 * u, 11.5 * u), width: 6 * u, height: 8.5 * u),
           Radius.circular(2 * u),
         ),
-        f(0xFFE2464B),
+        f(0xFF121416),
       )
       ..drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(center: o - Offset(0, 11.5 * u), width: 6 * u, height: 10 * u),
           Radius.circular(2.6 * u),
         ),
-        f(0xFFFFC94A),
+        f(0xFFFFFFFF),
       )
-      ..drawCircle(o - Offset(0, 19 * u), 3.3 * u, f(0xFFC98A5E))
+      ..drawCircle(o - Offset(0, 19 * u), 3.3 * u, f(0xFFC2C7CB))
       ..drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(center: o - Offset(0, 21.8 * u), width: 7 * u, height: 2.6 * u),
           Radius.circular(1.2 * u),
         ),
-        f(0xFF3557D6),
+        f(0xFF121416),
       )
       ..drawLine(
         o + Offset(3 * u, -12 * u),
         o + Offset((7 + step) * u, 0),
         Paint()
-          ..color = const Color(0xFFE7C08F)
+          ..color = const Color(0xFFE2E5E8)
           ..strokeWidth = 1.1 * u,
       );
   }

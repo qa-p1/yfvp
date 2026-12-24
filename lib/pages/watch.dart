@@ -591,7 +591,7 @@ class _WordsState extends State<_Words> {
           TextSpan(text: t.substring(0, i)),
           TextSpan(
             text: t.substring(i, i + q.length),
-            style: const TextStyle(backgroundColor: sponsorYellow, color: Color(0xFF2A0B16)),
+            style: const TextStyle(backgroundColor: sponsorYellow, color: Color(0xFF121416)),
           ),
           TextSpan(text: t.substring(i + q.length)),
         ],

@@ -44,7 +44,7 @@ jobs:
       - name: Build an unsigned IPA
         run: |
           flutter pub get
-          flutter build ios --release --no-codesign -v > ios-build.log 2>&1 || { grep -E 'error:|Error' ios-build.log | sort -u | tail -60; tail -30 ios-build.log; exit 1; }
+          flutter build ios --release --no-codesign --dart-define=COMMIT=$GITHUB_SHA -v > ios-build.log 2>&1 || { grep -E 'error:|Error' ios-build.log | sort -u | tail -60; tail -30 ios-build.log; exit 1; }
           mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
           find Payload/Runner.app/Frameworks -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - {} \;
           codesign --force --sign - Payload/Runner.app

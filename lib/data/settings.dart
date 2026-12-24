@@ -113,7 +113,10 @@ class Settings {
   void take(Object? o) {
     final m = asMap(o);
     if (m == null) return;
-    T get<T>(String k, T old) => m[k] is T ? m[k]! as T : old;
+    T get<T>(String k, T old) => switch (m[k]) {
+      final T v? => v,
+      _ => old,
+    };
     double num_(String k, double old, double a, double b) => m[k] is num ? (m[k]! as num).toDouble().clamp(a, b) : old;
     quality = get('quality', quality);
     qualityMobile = get('qualityMobile', qualityMobile);

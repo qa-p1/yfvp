@@ -1,0 +1,256 @@
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yfvp/main.dart';
+import 'package:yfvp/ui/app.dart';
+import 'package:yfvp/ui/stage.dart';
+import 'package:yfvp/youtube/extras.dart';
+import 'package:yfvp/youtube/models.dart';
+
+import 'support/fake.dart';
+
+const id = 'abcdefghijk', other = 'bbbbbbbbbbb';
+
+void main() {
+  late FakeEngine e;
+  late App app;
+
+  Future<void> start(WidgetTester t) async {
+    t.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    e = FakeEngine();
+    app = fakeApp(
+      fakeWeb(
+        (r) => r.url.path.endsWith('/player')
+            ? player(r.url.queryParameters['id']!)
+            : r.url.path.startsWith('/youtubei')
+            ? {'a': 1}
+            : null,
+      ),
+      engine: e,
+    );
+    app.lib.set((s) => s.welcomed = true);
+    await t.pumpWidget(Yfvp(app));
+    await app.ctl.open(const Video(id: id, title: 'A video', seconds: 600));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(app.ctl.failure, isNull);
+    expect(app.ctl.playing, isTrue);
+  }
+
+  Future<void> stop(WidgetTester t) async {
+    expect(t.takeException(), isNull);
+    app.ctl.dispose();
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 30));
+  }
+
+  /// An animation begins with the first frame, so one long frame would only start it.
+  Future<void> rest(WidgetTester t) async {
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Offset middle(WidgetTester t) => t.getCenter(find.byType(Stage));
+
+  testWidgets('hold plays twice as fast, letting go plays normally', (t) async {
+    await start(t);
+    final f = await t.startGesture(middle(t));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(e.speed, 2);
+    expect(find.textContaining('2×'), findsOneWidget);
+    await f.up();
+    await t.pump();
+    expect(e.speed, 1);
+    await stop(t);
+  });
+
+  testWidgets('hold and swipe up locks it, swipe down unlocks it', (t) async {
+    await start(t);
+    var f = await t.startGesture(middle(t));
+    await t.pump(const Duration(milliseconds: 500));
+    await f.moveBy(const Offset(0, -30));
+    await f.moveBy(const Offset(0, -40));
+    await f.up();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(app.ctl.held, isTrue);
+    expect(e.speed, 2);
+    f = await t.startGesture(middle(t));
+    await f.moveBy(const Offset(0, 20));
+    await f.moveBy(const Offset(0, 40));
+    await f.up();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(app.ctl.held, isFalse);
+    expect(e.speed, 1);
+    expect(app.ctl.shown, isTrue, reason: 'this swipe only ends the speed, the page stays');
+    await stop(t);
+  });
+
+  testWidgets('hold and slide sideways makes it finer', (t) async {
+    await start(t);
+    final f = await t.startGesture(middle(t));
+    await t.pump(const Duration(milliseconds: 500));
+    await f.moveBy(const Offset(65, 0));
+    expect(e.speed, 2.25);
+    await f.moveBy(const Offset(-190, 0));
+    expect(e.speed, 1.5);
+    await f.up();
+    expect(e.speed, 1);
+    await t.pump();
+    await stop(t);
+  });
+
+  testWidgets('two taps jump ten seconds, and every further tap ten more', (t) async {
+    await start(t);
+    e.at.value = 100;
+    final r = t.getRect(find.byType(Stage)), right = Offset(r.right - 40, r.center.dy);
+    for (var i = 0; i < 4; i++) {
+      await t.tapAt(right);
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(e.at.value, 130);
+    await t.pump(const Duration(seconds: 1));
+    await stop(t);
+  });
+
+  testWidgets('one tap shows the buttons, the next hides them', (t) async {
+    await start(t);
+    await t.pump(const Duration(seconds: 4));
+    double seen() => t
+        .widget<AnimatedOpacity>(find.descendant(of: find.byType(Stage), matching: find.byType(AnimatedOpacity)).first)
+        .opacity;
+    expect(seen(), 0);
+    await t.tapAt(middle(t));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(seen(), 1);
+    await t.pump(const Duration(seconds: 4));
+    expect(seen(), 0);
+    await stop(t);
+  });
+
+  testWidgets('slide goes through the video and only lands when the finger lifts', (t) async {
+    await start(t);
+    await t.pump(const Duration(seconds: 4));
+    e.at.value = 100;
+    final f = await t.startGesture(middle(t));
+    await f.moveBy(const Offset(20, 0));
+    await f.moveBy(const Offset(120, 0));
+    await t.pump();
+    expect(e.at.value, 100);
+    await f.up();
+    await t.pump();
+    expect(e.at.value, greaterThan(115));
+    await stop(t);
+  });
+
+  testWidgets('swipe down makes it small, a tap opens it, a swipe sideways closes it', (t) async {
+    await start(t);
+    var f = await t.startGesture(middle(t));
+    for (var i = 0; i < 12; i++) {
+      await f.moveBy(const Offset(0, 30));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await f.up();
+    await rest(t);
+    expect(app.ctl.shown, isFalse);
+    expect(app.ctl.playing, isTrue);
+    expect(find.text('Home').hitTestable(), findsOneWidget);
+    await t.tap(find.text('A video').hitTestable().last);
+    await rest(t);
+    expect(app.ctl.shown, isTrue);
+    app.ctl.show(false);
+    await rest(t);
+    await t.fling(find.text('A video').hitTestable().last, const Offset(260, 0), 1200);
+    await rest(t);
+    expect(app.ctl.video, isNull);
+    await stop(t);
+  });
+
+  testWidgets('swipe up is the whole screen, and the lock keeps the fingers out', (t) async {
+    await start(t);
+    await t.fling(find.byType(Stage), const Offset(0, -120), 900);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(app.ctl.full, isTrue);
+    app.ctl.setLocked(true);
+    final f = await t.startGesture(middle(t));
+    await t.pump(const Duration(milliseconds: 600));
+    expect(e.speed, 1);
+    await f.up();
+    app.ctl.setFull(false);
+    await t.pump(const Duration(seconds: 1));
+    await stop(t);
+  });
+
+  testWidgets('two fingers fill the screen', (t) async {
+    await start(t);
+    final m = middle(t);
+    final a = await t.startGesture(m - const Offset(30, 0)),
+        b = await t.startGesture(m + const Offset(30, 0), pointer: 9);
+    await a.moveBy(const Offset(-60, 0));
+    await b.moveBy(const Offset(60, 0));
+    await t.pump();
+    expect(find.byWidgetPredicate((w) => w is Transform && w.transform.getMaxScaleOnAxis() > 2.5), findsWidgets);
+    await a.up();
+    await b.up();
+    await t.pump(const Duration(milliseconds: 500));
+    await stop(t);
+  });
+
+  testWidgets('keys of a computer', (t) async {
+    await start(t);
+    e.at.value = 100;
+    await t.sendKeyEvent(LogicalKeyboardKey.keyL);
+    expect(e.at.value, 110);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    expect(e.at.value, 95);
+    await t.sendKeyEvent(LogicalKeyboardKey.digit5);
+    expect(e.at.value, 300);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(app.ctl.playing, isFalse);
+    await t.pump();
+    await stop(t);
+  });
+
+  testWidgets('a sponsor is skipped once, and going back into it plays it', (t) async {
+    await start(t);
+    app.ctl.parts = [const Part(20, 50, PartKind.sponsor)];
+    e.at.value = 21;
+    expect(e.at.value, 50);
+    app.ctl.seek(25);
+    e.at.value = 26;
+    expect(e.at.value, 26, reason: 'whoever goes there wants to see it');
+    await t.pump();
+    await stop(t);
+  });
+
+  testWidgets('the queue goes on by itself, and the way back works', (t) async {
+    await start(t);
+    app.lib.queue.add(const Video(id: other, title: 'The next', seconds: 600));
+    e.onEnd!();
+    await t.pump(const Duration(seconds: 1));
+    expect(app.ctl.video!.id, other);
+    expect(app.lib.queue, isEmpty);
+    app.ctl.previous();
+    await t.pump(const Duration(seconds: 1));
+    expect(app.ctl.video!.id, id);
+    await stop(t);
+  });
+
+  testWidgets('a broken address is tried another way, three times, and then it says so', (t) async {
+    await start(t);
+    for (var i = 0; i < 3; i++) {
+      e.onError!('403');
+      await t.pump(const Duration(seconds: 1));
+      expect(app.ctl.failure, isNull);
+    }
+    expect(e.said.where((x) => x == 'open').length, 4);
+    e.onError!('403');
+    await t.pump();
+    expect(app.ctl.failure, isNotNull);
+    await stop(t);
+  });
+}

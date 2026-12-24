@@ -115,7 +115,7 @@ class TabsPage extends StatelessWidget {
                                     child: Container(
                                       width: 28,
                                       height: 28,
-                                      decoration: const BoxDecoration(color: Color(0xCC14060C), shape: BoxShape.circle),
+                                      decoration: const BoxDecoration(color: Color(0xCC0B0C0D), shape: BoxShape.circle),
                                       child: const Icon(Ph.x, size: 15, color: Colors.white),
                                     ),
                                   ),
