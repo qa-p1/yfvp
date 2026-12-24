@@ -1,0 +1,53 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths-ignore: ['docs/**', '*.md']
+  workflow_dispatch:
+    inputs:
+      only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.only }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: ${{ !inputs.only || inputs.only == 'check' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: dart format --set-exit-if-changed lib test
+      - run: flutter analyze
+      - run: flutter test
+
+  ios:
+    if: ${{ !inputs.only || inputs.only == 'ios' }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The newest Xcode here
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: Build an unsigned IPA
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign -v > ios-build.log 2>&1 || { grep -E 'error:|Error' ios-build.log | sort -u | tail -60; tail -30 ios-build.log; exit 1; }
+          mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
+          find Payload/Runner.app/Frameworks -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - {} \;
+          codesign --force --sign - Payload/Runner.app
+          zip -qry yfvp-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: yfvp-ios-unsigned.ipa }

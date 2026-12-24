@@ -1,0 +1,36 @@
+name: yfvp
+description: "Your fav video player. Every video, none of the noise."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.3
+  flutter: ">=3.50.3"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  yf_kit:
+    path: packages/yf_kit
+  crypto: ^3.0.7
+  file_picker: ^13.6.3
+  flutter_secure_storage: ^11.2.0
+  http: ^1.6.0
+  material_ui: ^1.14.0
+  media_kit: ^1.2.6
+  media_kit_libs_video: ^1.0.7
+  media_kit_video: ^2.0.1
+  path: ^1.9.1
+  path_provider: ^2.1.7
+  qr_flutter: ^4.1.0
+  share_plus: ^13.3.1
+  url_launcher: ^6.3.3
+  wakelock_plus: ^1.8.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
