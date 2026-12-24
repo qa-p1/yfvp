@@ -34,7 +34,7 @@ class Desk extends Device {
     _tiny = _rect(m?['small']);
     _wasLargest = m?['largest'] == true;
     w.addListener(_heard);
-    _place();
+    unawaited(_place());
     if (Platform.isMacOS) unawaited(_files());
     if (!Platform.isWindows) {
       for (final s in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
@@ -59,23 +59,56 @@ class Desk extends Device {
   }
 
   /// Its frame is known, and a place can be given, only once it is on the screen.
-  void _place([int tries = 60]) {
+  Future<void> _place() async {
     final w = _w!;
-    if (!w.isVisible && tries > 0) {
-      Timer(const Duration(milliseconds: 50), () => _place(tries - 1));
-      return;
+    for (var i = 0; i < 60 && !w.isVisible; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
     }
+    if (Platform.isLinux) await _framed(w);
     w.minimumSize = _least.toNative();
     final room = _room(_large?.center);
-    if (_large case final r? when _seen(r)) {
-      w.bounds = r.toNative();
+    Rect? r;
+    if (_large case final l? when _seen(l)) {
+      r = l;
     } else if (room != null) {
       final s = Size(min(1320, room.width * 0.9), min(860, room.height * 0.9));
-      w.bounds = Rect.fromCenter(center: room.center, width: s.width, height: s.height).toNative();
+      r = Rect.fromCenter(center: room.center, width: s.width, height: s.height);
     }
+    if (r != null) await _put(w, r, () => !w.isFullScreen && !_moving);
     if (_wasLargest) w.maximize();
     // What the system does to a new window is not somebody moving it.
     Timer(const Duration(milliseconds: 800), () => _placed = true);
+  }
+
+  /// On Linux the window manager builds the frame after the window is there. Until then the frame measures one dot, and a size or
+  /// a least size that is set comes out larger than the screen, or without the title bar.
+  static Future<void> _framed(Window w) async {
+    Rect? last;
+    for (var i = 0, same = 0; i < 30 && same < 3; i++) {
+      final frame = w.bounds.toRect(), inside = w.contentBounds.toRect();
+      final real = frame.width >= inside.width && frame.height >= inside.height;
+      same = real && frame == last ? same + 1 : 0;
+      last = frame;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  /// Gives the window its place, and on Linux looks whether it got it: a change of the frame may come later than our size. Ends
+  /// after a second, for a window manager that wants it another way, and as soon as it is not [still] wanted.
+  static Future<void> _put(Window w, Rect r, bool Function() still) async {
+    w.bounds = r.toNative();
+    if (!Platform.isLinux) return;
+    for (var i = 0, right = 0; i < 10 && right < 3; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!still()) return;
+      final b = w.bounds.toRect();
+      if ((b.width - r.width).abs() <= 1 && (b.height - r.height).abs() <= 1) {
+        right++;
+      } else {
+        right = 0;
+        w.bounds = r.toNative();
+      }
+    }
   }
 
   static Rect _area(native.Display d) => d.workArea.toRect();
@@ -196,14 +229,9 @@ class Desk extends Device {
           ..titleBarStyle = TitleBarStyle.hidden
           ..isWindowControlButtonsVisible = false
           ..isAlwaysOnTop = true
-          ..isVisibleOnAllWorkspaces = true
-          ..bounds = r.toNative();
+          ..isVisibleOnAllWorkspaces = true;
+        await _put(w, r, () => !w.isFullScreen);
         await Future<void>.delayed(const Duration(milliseconds: 120));
-        // On Linux the window manager may give the old size back after the whole screen, later than our own.
-        for (var i = 0; i < 10 && Platform.isLinux && (w.bounds.toRect().width - r.width).abs() > 8; i++) {
-          w.bounds = r.toNative();
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
         w.aspectRatio = shape;
       } else {
         w
@@ -213,7 +241,7 @@ class Desk extends Device {
           ..titleBarStyle = TitleBarStyle.normal
           ..isWindowControlButtonsVisible = true
           ..minimumSize = _least.toNative();
-        if (_large case final r?) w.bounds = r.toNative();
+        if (_large case final r?) await _put(w, r, () => !w.isFullScreen);
         if (_wasLargest) w.maximize();
         small.value = false;
         w.focus();

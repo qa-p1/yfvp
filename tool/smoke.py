@@ -89,6 +89,8 @@ def main():
 def look(r):
     """What is wrong with the window, or None."""
     w, full, small, again = (r[k] for k in ("window", "full", "small", "again"))
+    if w["width"] > full["width"] or w["height"] > full["height"]:
+        return "the window is larger than the screen"
     if not full["full"] or full["width"] * full["height"] <= w["width"] * w["height"]:
         return "it did not fill the whole screen"
     if small["full"] or not small["top"] or small["width"] > 700 or abs(small["width"] / small["height"] - 16 / 9) > 0.1:

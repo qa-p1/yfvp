@@ -15,5 +15,6 @@ What changed in each version of yfvp, newest first.
 - **Media keys on Windows:** play, pause and skip from the keyboard and the panel of Windows.
 - **Videos always start:** when YouTube refuses a video to the player, yfvp tries the next way at once, and never waits for ever.
 - **Computers:** a small window that stays above the others, media keys, real full screen, and files or addresses dropped on the window.
+- **Linux:** the window always fits the screen, also right after the start.
 - **One window:** opening yfvp a second time brings the first to the front, in the place and size it had.
 - **Icons:** yfvp's own on every system.
