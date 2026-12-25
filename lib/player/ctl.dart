@@ -102,6 +102,10 @@ class Ctl extends ChangeNotifier {
   /// Where the player should have begun, until it has, and for how many seconds it has not.
   double? _from;
 
+  /// What a person asked for while it was still being opened: to begin or not, and where.
+  bool _go = true;
+  double? _jump;
+
   /// What the player had against the video while it was still being opened.
   String? _early;
   int _still = 0;
@@ -152,6 +156,8 @@ class Ctl extends ChangeNotifier {
     held = false;
     quality = null;
     tries = 0;
+    _go = true;
+    _jump = null;
     offer.value = null;
     _skipped.clear();
     _calledIt = false;
@@ -270,9 +276,14 @@ class Ctl extends ChangeNotifier {
       await e.listen(listening);
       await e.fill(fill);
       await e.volume(set.level);
+      final to = _jump;
+      _jump = null;
+      if (to != null) await e.seek(to);
+      if (!_go) await e.pause();
+      if (turn != _turn) return;
       loading = false;
       failure = null;
-      _from = stream == null ? null : start;
+      _from = stream == null ? null : to ?? start;
       final early = _early;
       _still = 0;
       _started ??= DateTime.now();
@@ -520,6 +531,7 @@ class Ctl extends ChangeNotifier {
   }
 
   void pause() {
+    _go = false;
     unawaited(engine?.pause());
     _save();
   }
@@ -535,7 +547,12 @@ class Ctl extends ChangeNotifier {
       }
     }
     offer.value = null;
-    unawaited(engine?.seek(t, exact: exact));
+    if (loading) {
+      _jump = t;
+      engine?.at.value = t;
+    } else {
+      unawaited(engine?.seek(t, exact: exact));
+    }
     notifyListeners();
   }
 

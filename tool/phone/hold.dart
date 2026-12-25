@@ -58,6 +58,14 @@ Future<void> main() async {
   await say('new', 3000);
   await hold(2.25, 200);
   await hold(1, 4000);
+  // Jumps while it is still loading: once this ended the whole app.
+  for (final wait in const [0, 30, 120, 400]) {
+    await e.open(list());
+    await Future<void>.delayed(Duration(milliseconds: wait));
+    await e.seek(20);
+    await e.seek(30);
+  }
+  await say('jump', 3000);
   // A video without files: it stays at twice, and never loads for ever.
   await e.open(list(files: false));
   await say('new', 3000);

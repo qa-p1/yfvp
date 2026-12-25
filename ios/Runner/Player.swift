@@ -343,6 +343,11 @@ final class Player: NSObject {
 
   private func seek(_ to: Double, exact: Bool) {
     over = false
+    // Before it is ready Apple's player takes a wish, but no question about it: that would end the whole app.
+    guard let item = player.currentItem, item.status == .readyToPlay else {
+      player.currentItem?.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), completionHandler: nil)
+      return
+    }
     let slack = exact ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
     player.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) {
       [weak self] _ in

@@ -68,7 +68,7 @@ try:
             parts.append((x["part"], []))
         parts[-1][1].append(x)
     # The last part of every speed, when it has had its time to get there.
-    want = {4: 2.25, 5: 3, 6: 1, 8: 2.5, 9: 1, 12: 1, 14: 2, 15: 1}
+    want = {4: 2.25, 5: 3, 6: 1, 8: 2.5, 9: 1, 12: 1, 13: 1, 15: 2, 16: 1}
     for i, (name, x) in enumerate(parts):
         late = x[len(x) // 2 :]
         long = (late[-1]["t"] - late[0]["t"]) / 1000 or 1

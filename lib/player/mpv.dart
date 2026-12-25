@@ -17,8 +17,14 @@ class MpvEngine extends Engine {
   MpvEngine({Device? device, this.session, this.cache}) : device = device ?? Device() {
     final s = _p.stream;
     _subs = [
-      s.position.listen((d) => at.value = d.inMilliseconds / 1000),
-      s.duration.listen((d) => length.value = d.inMilliseconds / 1000),
+      s.position.listen((d) => _later == null ? at.value = d.inMilliseconds / 1000 : null),
+      s.duration.listen((d) {
+        length.value = d.inMilliseconds / 1000;
+        final to = _later;
+        if (to == null || length.value == 0) return;
+        _later = null;
+        unawaited(seek(to));
+      }),
       s.buffer.listen((d) => loaded.value = d.inMilliseconds / 1000),
       s.playing.listen((b) => playing.value = b),
       s.buffering.listen((b) => waiting.value = b),
@@ -31,7 +37,9 @@ class MpvEngine extends Engine {
         // mpv also tells of small things here: a caption it could not read, or a graphics card that does not help, after which it
         // does the work itself.
         if (!e.contains('codec') &&
-            RegExp('Failed to open|Failed to recognize|HTTP error|loading failed', caseSensitive: false).hasMatch(e))
+            RegExp('Failed to open|Failed to recognize|HTTP error|loading failed', caseSensitive: false).hasMatch(e) &&
+            // The video before this one, which nobody wants any more, breaks off with a word too.
+            (!e.contains('http://127.0.0.1') || _urls.any(e.contains)))
           onError?.call(e);
       }),
     ];
@@ -117,11 +125,21 @@ class MpvEngine extends Engine {
   );
   late final VideoController _c = VideoController(
     _p,
-    configuration: VideoControllerConfiguration(enableHardwareAcceleration: _graphics),
+    configuration: VideoControllerConfiguration(
+      vo: Platform.environment['YFVP_VIDEO_OUT'],
+      enableHardwareAcceleration: _graphics,
+    ),
   );
   late final List<StreamSubscription<Object?>> _subs;
   final _fill = ValueNotifier(false);
   bool _opened = false;
+
+  /// Counts what was opened and closed. Whoever comes second doesn't wait for the first, which then has nothing more to say.
+  int _turn = 0;
+  List<String> _urls = const [];
+
+  /// A jump that has to wait until mpv knows the file. Before that it would forget it.
+  double? _later;
 
   void _size() {
     final w = _p.state.width, h = _p.state.height;
@@ -149,9 +167,12 @@ class MpvEngine extends Engine {
 
   @override
   Future<void> open(Source s) async {
+    final turn = ++_turn;
     _opened = false;
     _open = true;
     _speed = s.rate;
+    _later = null;
+    _urls = [s.url, ?s.sound];
     size.value = Size.zero;
     at.value = s.start;
     // A file that is opened before mpv has a surface to draw on can stay without a picture for good.
@@ -161,6 +182,7 @@ class MpvEngine extends Engine {
     await _set('ytdl', 'no');
     if (Platform.environment['YFVP_AUDIO_OUT'] case final ao?) await _set('ao', ao);
     if (Platform.environment['YFVP_MPV_LOG'] case final to?) await _set('log-file', to);
+    if (turn != _turn) return;
     await _p.open(
       Media(
         s.url,
@@ -169,9 +191,14 @@ class MpvEngine extends Engine {
       ),
       play: false,
     );
+    if (turn != _turn) return;
     if (s.sound case final a?) await _p.setAudioTrack(AudioTrack.uri(a));
-    await _p.setRate(s.rate);
+    if (turn != _turn) return;
+    // The finger may be faster than the video.
+    await _p.setRate(_speed);
+    if (turn != _turn) return;
     if (s.play) await _p.play();
+    if (turn != _turn) return;
     _opened = true;
     if (_away) await _set('vid', 'no');
     _tell();
@@ -192,6 +219,9 @@ class MpvEngine extends Engine {
         'current-ao',
         'vo-configured',
         'demuxer-cache-time',
+        'duration',
+        'track-list/count',
+        'current-tracks/audio/demux-samplerate',
       ])
         k: await n.getProperty(k),
   };
@@ -211,6 +241,10 @@ class MpvEngine extends Engine {
   @override
   Future<void> seek(double to, {bool exact = true}) {
     at.value = to;
+    if (_p.state.duration == Duration.zero) {
+      _later = to;
+      return Future.value();
+    }
     return _p.seek(Duration(milliseconds: (to * 1000).round()));
   }
 
@@ -240,6 +274,9 @@ class MpvEngine extends Engine {
 
   @override
   Future<void> close() async {
+    _turn++;
+    _later = null;
+    _urls = const [];
     _opened = _open = false;
     device.leaving(small: false, video: Size.zero);
     session

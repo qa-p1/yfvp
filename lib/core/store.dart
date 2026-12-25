@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 /// Small files of JSON in the app's own folder. A file is written beside the old one and then takes its place, so a phone
@@ -42,9 +43,16 @@ class Store {
     return _last = _last.then((_) async {
       for (final e in now.entries) {
         final f = _file(e.key), t = File('${f.path}.new');
-        await dir.create(recursive: true);
-        await t.writeAsString(jsonEncode(e.value()), flush: true);
-        await t.rename(f.path);
+        try {
+          await dir.create(recursive: true);
+          await t.writeAsString(jsonEncode(e.value()), flush: true);
+          await t.rename(f.path);
+        } on FileSystemException catch (x) {
+          // No room, perhaps. The old file is still whole, and this is tried again soon.
+          debugPrint('store: $x');
+          _waiting.putIfAbsent(e.key, () => e.value);
+          _timer ??= Timer(const Duration(seconds: 20), flush);
+        }
       }
     });
   }

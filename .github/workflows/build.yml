@@ -31,13 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: What the native parts are built with
-        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libx11-dev libxi-dev ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libx11-dev libxi-dev libmpv-dev ffmpeg
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - run: flutter pub get
       - run: dart format --set-exit-if-changed lib test
       - run: flutter analyze
-      - run: flutter test
+      - name: Tests, some of them with the real mpv
+        env: { YFVP_AUDIO_OUT: 'null', YFVP_VIDEO_OUT: 'null' }
+        run: flutter test
 
   ios:
     if: ${{ !inputs.only || inputs.only == 'ios' }}
