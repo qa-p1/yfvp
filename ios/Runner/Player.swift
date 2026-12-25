@@ -27,6 +27,12 @@ final class Player: NSObject {
   private var autoPip = true
   private var listenOnly = false
   private var pipOn = false
+
+  /// A call, or another app with sound, took it away in the middle of a video.
+  private var cut = false
+  private var over = false
+  private var quiet = 0
+  private var awake = UIBackgroundTaskIdentifier.invalid
   private var work = UIBackgroundTaskIdentifier.invalid
   private var info: [String: Any] = [:]
   private var artwork = ""
@@ -69,6 +75,8 @@ final class Player: NSObject {
     n.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
     n.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
     n.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+    n.addObserver(self, selector: #selector(active), name: UIApplication.didBecomeActiveNotification, object: nil)
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.watch() }
     n.addObserver(self, selector: #selector(held), name: UIDevice.orientationDidChangeNotification, object: nil)
     UIDevice.current.beginGeneratingDeviceOrientationNotifications()
     remote()
@@ -87,10 +95,13 @@ final class Player: NSObject {
     case "open": open(a)
     case "play":
       wanted = true
+      over = false
+      back()
       session()
       player.playImmediately(atRate: rate)
     case "pause":
       wanted = false
+      back()
       player.pause()
     case "seek":
       seek(a["to"] as? Double ?? 0, exact: a["exact"] as? Bool ?? true)
@@ -179,6 +190,8 @@ final class Player: NSObject {
       return send(["error": "no address"])
     }
     session()
+    over = false
+    back()
     language = a["language"] as? String ?? ""
     startAt = a["start"] as? Double ?? 0
     rate = Float(a["rate"] as? Double ?? 1)
@@ -236,6 +249,7 @@ final class Player: NSObject {
   }
 
   private func seek(_ to: Double, exact: Bool) {
+    over = false
     let slack = exact ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
     player.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) {
       [weak self] _ in
@@ -246,6 +260,7 @@ final class Player: NSObject {
 
   private func close() {
     wanted = false
+    back()
     pip?.stopPictureInPicture()
     player.pause()
     itemWatching = []
@@ -277,12 +292,15 @@ final class Player: NSObject {
   }
 
   private func state() {
+    // The button in the small window stops the player itself. That is a pause like any other.
+    if pipOn, !cut, !over, player.timeControlStatus == .paused, player.currentItem?.status == .readyToPlay { wanted = false }
     send(["playing": player.timeControlStatus != .paused, "waiting": player.timeControlStatus == .waitingToPlayAtSpecifiedRate])
     nowPlaying()
   }
 
   @objc private func ended(_ n: Notification) {
     guard n.object as? AVPlayerItem === player.currentItem else { return }
+    over = true
     send(["ended": true])
   }
 
@@ -292,14 +310,52 @@ final class Player: NSObject {
     send(["error": "\(e?.domain ?? "") \(e?.code ?? 0) \(e?.localizedDescription ?? "")"])
   }
 
-  /// A call came in. After it the video goes on, but only if it was playing before.
+  /// A call came in, or a video in another app. After it this one goes on, but only if it was playing before. The system does not
+  /// always say when it is over, and not always that yfvp may go on, so [watch] looks too.
   @objc private func interrupted(_ n: Notification) {
     guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let kind = AVAudioSession.InterruptionType(rawValue: raw)
     else { return }
-    if kind == .ended, wanted, let o = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-      AVAudioSession.InterruptionOptions(rawValue: o).contains(.shouldResume)
-    {
-      session()
+    DispatchQueue.main.async { [self] in
+      if kind == .ended { return goOn() }
+      guard wanted, !cut else { return }
+      cut = true
+      quiet = 0
+      // An app without a sound is put to sleep. For a short one it stays awake, to notice the end.
+      awake = UIApplication.shared.beginBackgroundTask { [self] in rest() }
+    }
+  }
+
+  private func rest() {
+    UIApplication.shared.endBackgroundTask(awake)
+    awake = .invalid
+  }
+
+  /// The interruption is over, or a person decided something meanwhile.
+  private func back() {
+    cut = false
+    rest()
+  }
+
+  private func goOn() {
+    guard cut else { return }
+    guard wanted else { return back() }
+    do { try AVAudioSession.sharedInstance().setActive(true) } catch { return }  // Still taken. Later then.
+    back()
+    player.playImmediately(atRate: rate)
+  }
+
+  @objc private func active() {
+    if cut, !AVAudioSession.sharedInstance().isOtherAudioPlaying { goOn() }
+  }
+
+  /// Every two seconds: is what should play really playing?
+  private func watch() {
+    if cut {
+      // Twice, because between two short videos it is quiet for a moment too.
+      quiet = AVAudioSession.sharedInstance().isOtherAudioPlaying ? 0 : quiet + 1
+      if quiet >= 2 { goOn() }
+    } else if wanted, !over, !pipOn, player.timeControlStatus == .paused, player.currentItem?.status == .readyToPlay {
+      // Something stopped it and told nobody.
       player.playImmediately(atRate: rate)
     }
   }

@@ -105,6 +105,12 @@ class Ctl extends ChangeNotifier {
   /// What the player had against the video while it was still being opened.
   String? _early;
   int _still = 0;
+
+  /// Seconds that it has been waiting for more in the middle, that it has played well since, and that it has been offline.
+  int _hung = 0, _well = 0, _dark = 0;
+
+  /// This video has already played, so it is the way to it that is slow, not the video that is broken.
+  bool _knownGood = false;
   double _lastTold = 0;
   bool _calledIt = false;
   DateTime? _started;
@@ -149,6 +155,8 @@ class Ctl extends ChangeNotifier {
     offer.value = null;
     _skipped.clear();
     _calledIt = false;
+    _hung = _well = _dark = 0;
+    _knownGood = false;
     shown = show || shown;
     loading = true;
     speed = (set.perChannel ? lib.habits[v.channelId]?.speed : null) ?? set.speed;
@@ -727,8 +735,43 @@ class Ctl extends ChangeNotifier {
     }
   }
 
+  /// Whatever goes wrong on the way, nobody should have to press play again.
+  void _keepOn() {
+    if (loading) return;
+    if (failure?.kind == Trouble.offline) {
+      final v = video, turn = _turn;
+      if (v == null || v.mine || ++_dark % 5 != 0) return;
+      unawaited(
+        resolver.resolve(v.id).then((_) {
+          if (turn == _turn && failure?.kind == Trouble.offline) unawaited(again());
+        }, onError: (_) {}),
+      );
+      return;
+    }
+    if (failure != null) {
+      if (_knownGood && ++_dark % 15 == 0) unawaited(again());
+      return;
+    }
+    _dark = 0;
+    if (!playing || _from != null) return;
+    if (!(engine?.waiting.value ?? false)) {
+      _hung = 0;
+      // It has recovered, so the ways that failed long ago count no more.
+      if (++_well >= 5) _knownGood = true;
+      if (_well >= 30) tries = 0;
+      return;
+    }
+    _well = 0;
+    if (++_hung < 20) return;
+    _hung = 0;
+    // A slow internet is no reason to give up. After the last way comes the first again.
+    if (tries >= 3) tries = 0;
+    _broke('nothing came for 20 seconds');
+  }
+
   void _second() {
     _begun();
+    _keepOn();
     if (sleep == Sleep.time && DateTime.now().isAfter(sleepAt!)) {
       setSleep(Sleep.off);
       pause();

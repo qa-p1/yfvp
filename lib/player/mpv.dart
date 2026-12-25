@@ -197,9 +197,17 @@ class MpvEngine extends Engine {
   };
 
   @override
-  Future<void> play() => _p.play();
+  Future<void> play() {
+    session?.decided();
+    return _p.play();
+  }
+
   @override
-  Future<void> pause() => _p.pause();
+  Future<void> pause() {
+    session?.decided();
+    return _p.pause();
+  }
+
   @override
   Future<void> seek(double to, {bool exact = true}) {
     at.value = to;
@@ -234,7 +242,9 @@ class MpvEngine extends Engine {
   Future<void> close() async {
     _opened = _open = false;
     device.leaving(small: false, video: Size.zero);
-    session?.gone();
+    session
+      ?..decided()
+      ..gone();
     await _p.stop();
     at.value = length.value = loaded.value = 0;
   }
