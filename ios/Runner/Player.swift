@@ -122,9 +122,10 @@ final class Player: NSObject {
       // What a call does, for tool/phone/hold.py: the simulator has none. The end is not told, as with many other apps.
       case "cut":
         player.pause()
-        NotificationCenter.default.post(
-          name: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(),
-          userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue])
+        interrupted(
+          Notification(
+            name: AVAudioSession.interruptionNotification,
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]))
     #endif
     case "volume": player.volume = Float(a["to"] as? Double ?? 1)
     case "limit":
