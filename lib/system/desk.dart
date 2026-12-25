@@ -332,10 +332,16 @@ class Desk extends Device {
       ..aspectRatio = shape;
   }
 
-  /// Larger than [state] said [from] by this much, for the test.
-  void nudge(Map<String, Object?> from, double by) {
-    double n(String k) => (from[k]! as num).toDouble();
-    _w?.bounds = Rect.fromLTWH(n('x'), n('y'), n('width') + by, n('height') + by / 2).toNative();
+  /// Another size [times] times while everything goes on, then back the way yfvp always does it. For the test.
+  Future<void> shake(int times) async {
+    final w = _w;
+    if (w == null) return;
+    final r = w.bounds.toRect();
+    for (var i = 0; i < times; i++) {
+      w.bounds = (i.isEven ? Rect.fromLTWH(r.left, r.top, r.width + 60, r.height + 30) : r).toNative();
+      await Future<void>.delayed(Duration(milliseconds: i % 8 == 7 ? 400 : 60));
+    }
+    await _put(w, r, () => true);
   }
 
   /// What the window is now, for the test on every system.

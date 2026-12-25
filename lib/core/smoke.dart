@@ -104,11 +104,7 @@ void smoke(App app) {
       await wait(1200);
       r['after small'] = d.state;
       // Another size again and again, while the video plays. This ended yfvp on Macs.
-      final still = d.state;
-      for (var i = 0; i < 40; i++) {
-        d.nudge(still, i.isEven ? 60 : 0);
-        await wait(i % 8 == 7 ? 400 : 60);
-      }
+      await d.shake(40);
       await wait(500);
       r['after many sizes'] = d.state;
       await show('sizes');
