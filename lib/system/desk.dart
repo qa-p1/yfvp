@@ -25,6 +25,9 @@ class Desk extends Device {
   Rect? _large, _beforeFull, _tiny;
   bool _wasLargest = false, _placed = false, _moving = false;
   Timer? _keep;
+  bool _wantFull = false;
+  Completer<void>? _turned;
+  Future<void>? _turning;
 
   void start() {
     final w = _w = WindowManager.instance.getCurrent() ?? WindowManager.instance.getAll().firstOrNull;
@@ -152,9 +155,13 @@ class Desk extends Device {
         _keep = Timer(const Duration(milliseconds: 500), _remember);
       case WindowEnteredFullScreenEvent():
         _beforeFull ??= _large; // it began with the system's own button
+        _turned?.complete();
+        _turned = null;
       case WindowExitedFullScreenEvent():
         _afterFull();
-        onFullEnded?.call();
+        if (_turning == null || !_wantFull) onFullEnded?.call();
+        _turned?.complete();
+        _turned = null;
       default:
     }
   }
@@ -209,13 +216,32 @@ class Desk extends Device {
   @override
   Future<void> setFull(bool on) async {
     final w = _w;
-    if (w == null || w.isFullScreen == on || small.value) return;
+    if (w == null || (_turning == null ? w.isFullScreen : _wantFull) == on || small.value) return;
     // Not while a Mac is still on its way back from the last time.
     if (on && !(Platform.isMacOS && _beforeFull != null)) {
       _before(w);
       _beforeFull = _large;
     }
-    w.isFullScreen = on;
+    await _turn(w, on);
+  }
+
+  /// Into the whole screen or out of it. A Mac takes a second or more for it and does not listen meanwhile, so it is asked again
+  /// when it is done, until it is what was wanted last.
+  Future<void> _turn(Window w, bool on) async {
+    _wantFull = on;
+    if (!Platform.isMacOS) {
+      w.isFullScreen = on;
+      return;
+    }
+    Future<void> ask() async {
+      for (var i = 0; i < 8 && w.isFullScreen != _wantFull; i++) {
+        final turned = _turned = Completer<void>();
+        w.isFullScreen = _wantFull;
+        await turned.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+      }
+    }
+
+    await (_turning ??= ask().whenComplete(() => _turning = _turned = null));
   }
 
   /// Keeps the size that the window comes back to.
@@ -234,13 +260,13 @@ class Desk extends Device {
     _moving = true;
     try {
       if (on) {
-        if (w.isFullScreen) {
+        if (w.isFullScreen || _turning != null && _wantFull) {
           final before = _beforeFull;
-          w.isFullScreen = false;
-          // A Mac takes its time to come back from the whole screen.
+          await _turn(w, false);
           for (var i = 0; i < 120 && w.isFullScreen; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 50));
           }
+          if (Platform.isMacOS && w.isFullScreen) return; // a small window cannot be made of it
           await Future<void>.delayed(Duration(milliseconds: Platform.isMacOS ? 700 : 150));
           // Not what it measured on the way.
           _large = before ?? _large;

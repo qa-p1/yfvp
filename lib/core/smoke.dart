@@ -84,6 +84,16 @@ void smoke(App app) {
       }
       await wait(1000);
       r['after full'] = d.state;
+      // Somebody who presses twice, faster than a Mac can follow.
+      ctl.setFull(true);
+      await wait(300);
+      ctl.setFull(false);
+      await wait(1500);
+      for (var i = 0; i < 40 && d.state['full'] == true; i++) {
+        await wait(200);
+      }
+      await wait(1000);
+      r['after a quick look'] = d.state;
       await ctl.engine?.setSmall(true);
       await wait(1200);
       r['second small'] = d.state;

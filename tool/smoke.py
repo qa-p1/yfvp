@@ -116,7 +116,7 @@ def look(r):
             return "it did not become a small window above the others"
     if r["smallAt"] == r["smallAtLater"]:
         return "the small window stood still"
-    for when in ("again", "after full", "after small"):
+    for when in ("again", "after full", "after a quick look", "after small"):
         x = r[when]
         if x["full"] or x["top"] or any(abs(x[k] - w[k]) > 12 for k in ("x", "y", "width", "height")):
             return f"it did not come back as it was ({when})"
