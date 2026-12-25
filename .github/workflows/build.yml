@@ -7,7 +7,7 @@ on:
     paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
     inputs:
-      only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
+      only: { description: 'check, android, ios, macos, windows, linux, or speed for how fast Apple really plays; empty for all', default: '' }
       mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-latest }
       tried: { description: 'on a Mac: the id of a run whose app is tried, instead of building it again', default: '' }
       video: { description: 'on Windows: ids of real videos that yfvp should also play there', default: '' }
@@ -58,6 +58,25 @@ jobs:
           zip -qry yfvp-ios-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with: { name: ios, path: yfvp-ios-unsigned.ipa }
+
+  # What Apple's player does with a list and with files at more than twice the speed, on a Mac and on an iPhone of the simulator.
+  speed:
+    if: ${{ inputs.only == 'speed' }}
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: which ffmpeg || brew install -q ffmpeg
+      - run: |
+          mkdir -p /tmp/s && (python3 tool/speed/serve.py 8765 /tmp/s & echo $! > /tmp/s/pid)
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8765/v.m3u8 > /dev/null && break; sleep 1; done
+          swiftc -O tool/speed/speed.swift -o /tmp/s/mac
+          for k in list files; do for r in 2.25 3; do /tmp/s/mac $k http://127.0.0.1:8765 $r || true; done; done
+          xcrun -sdk iphonesimulator swiftc -O -target "$(uname -m)-apple-ios17.0-simulator" tool/speed/speed.swift -o /tmp/s/phone
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'iPhone' in d['name']][-1])")
+          xcrun simctl boot $id && xcrun simctl bootstatus $id -b > /dev/null
+          echo "On the iPhone:"
+          for k in list files; do for r in 2.25 3; do xcrun simctl spawn $id /tmp/s/phone $k http://127.0.0.1:8765 $r || true; done; done
+          kill $(cat /tmp/s/pid)
 
   android:
     outputs:
