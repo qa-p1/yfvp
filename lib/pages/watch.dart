@@ -890,7 +890,8 @@ class _CommentsState extends State<_Comments> {
 
   Widget _comment(BuildContext context, Comment c, {bool reply = false}) {
     final p = context.yf, app = context.app;
-    final open = _replies[c.id];
+    // A reply has no replies of its own, whatever YouTube sends.
+    final open = reply ? null : _replies[c.id];
     return Padding(
       padding: EdgeInsets.only(bottom: 16, left: reply ? 44 : 0),
       child: Row(
@@ -926,7 +927,7 @@ class _CommentsState extends State<_Comments> {
                       Text(c.likes!, style: YfType.numberSmall.copyWith(color: p.inkSoft)),
                       const SizedBox(width: 8),
                     ],
-                    if (c.repliesToken != null)
+                    if (c.repliesToken != null && !reply)
                       TextLink(
                         open == null ? '${c.replies} ${c.replies == 1 ? 'reply' : 'replies'}' : 'Hide the replies',
                         onTap: () async {

@@ -645,143 +645,162 @@ class _Controls extends StatelessWidget {
             edge.right,
             ctl.full ? max(6, edge.bottom) : 0,
           ),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                child: Row(
-                  children: [
-                    b(Ph.caretDown, ctl.full ? 'Leave the whole screen' : 'Make it small', ctl.full ? onFull : onSmall),
-                    Expanded(
-                      child: wide
-                          ? Text(
-                              app.rules.title(v),
+          child: LayoutBuilder(
+            builder: (context, room) => OverflowBox(
+              alignment: Alignment.bottomCenter,
+              maxHeight: max(room.maxHeight, 150),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                    child: Row(
+                      children: [
+                        b(
+                          Ph.caretDown,
+                          ctl.full ? 'Leave the whole screen' : 'Make it small',
+                          ctl.full ? onFull : onSmall,
+                        ),
+                        Expanded(
+                          child: wide
+                              ? Text(
+                                  app.rules.title(v),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: YfType.strong.copyWith(color: Colors.white),
+                                )
+                              : const SizedBox(),
+                        ),
+                        b(Ph.pictureInPicture, 'Small window over other apps', () async {
+                          if (!await (ctl.engine?.canSmall() ?? Future.value(false))) {
+                            ctl.say('This device has no small window.');
+                            return;
+                          }
+                          await ctl.engine?.setSmall(true);
+                        }),
+                        b(Ph.screencast, 'Send to a TV', () async {
+                          if (!await (ctl.engine?.tv() ?? Future.value(false)))
+                            ctl.say('No TV can be reached from here.');
+                        }),
+                        b(
+                          ctl.captionsOn ? PhFill.closedCaptioning : Ph.closedCaptioning,
+                          'Captions',
+                          ctl.toggleCaptions,
+                          c: ctl.captionsOn ? const Color(0xFFF2F4F6) : null,
+                        ),
+                        if (ctl.full) b(Ph.lockSimpleOpen, 'Lock the buttons', () => ctl.setLocked(true)),
+                        b(Ph.gear, 'Speed, quality, timer', () => showPlayerSheet(context)),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
+                    child: Row(
+                      children: [
+                        if (live)
+                          YfPress(
+                            onTap: () => ctl.seek(ctl.length),
+                            radius: 8,
+                            child: Tag(ctl.length - ctl.at < 25 ? 'Live' : 'Go to live', icon: PhFill.broadcast),
+                          )
+                        else
+                          ListenableBuilder(
+                            listenable: ctl.engine?.at ?? ctl,
+                            builder: (_, _) => Text(
+                              '${clock(ctl.at)} of ${clock(ctl.length)}',
+                              style: YfType.numberSmall.weight(600).copyWith(color: Colors.white),
+                            ),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ListenableBuilder(
+                            listenable: ctl.engine?.at ?? ctl,
+                            builder: (_, _) => Text(
+                              ctl.chapter?.title ?? '',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: YfType.strong.copyWith(color: Colors.white),
-                            )
-                          : const SizedBox(),
-                    ),
-                    b(Ph.pictureInPicture, 'Small window over other apps', () async {
-                      if (!await (ctl.engine?.canSmall() ?? Future.value(false))) {
-                        ctl.say('This device has no small window.');
-                        return;
-                      }
-                      await ctl.engine?.setSmall(true);
-                    }),
-                    b(Ph.screencast, 'Send to a TV', () async {
-                      if (!await (ctl.engine?.tv() ?? Future.value(false))) ctl.say('No TV can be reached from here.');
-                    }),
-                    b(
-                      ctl.captionsOn ? PhFill.closedCaptioning : Ph.closedCaptioning,
-                      'Captions',
-                      ctl.toggleCaptions,
-                      c: ctl.captionsOn ? const Color(0xFFF2F4F6) : null,
-                    ),
-                    if (ctl.full) b(Ph.lockSimpleOpen, 'Lock the buttons', () => ctl.setLocked(true)),
-                    b(Ph.gear, 'Speed, quality, timer', () => showPlayerSheet(context)),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
-                child: Row(
-                  children: [
-                    if (live)
-                      YfPress(
-                        onTap: () => ctl.seek(ctl.length),
-                        radius: 8,
-                        child: Tag(ctl.length - ctl.at < 25 ? 'Live' : 'Go to live', icon: PhFill.broadcast),
-                      )
-                    else
-                      ListenableBuilder(
-                        listenable: ctl.engine?.at ?? ctl,
-                        builder: (_, _) => Text(
-                          '${clock(ctl.at)} of ${clock(ctl.length)}',
-                          style: YfType.numberSmall.weight(600).copyWith(color: Colors.white),
+                              style: YfType.caption.copyWith(color: const Color(0xD9FFFFFF)),
+                            ),
+                          ),
                         ),
-                      ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ListenableBuilder(
-                        listenable: ctl.engine?.at ?? ctl,
-                        builder: (_, _) => Text(
-                          ctl.chapter?.title ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: YfType.caption.copyWith(color: const Color(0xD9FFFFFF)),
+                        if (ctl.speed != 1)
+                          YfPress(
+                            onTap: () => showPlayerSheet(context),
+                            radius: 8,
+                            child: Tag(_StageState._x(ctl.speed)),
+                          ),
+                        b(
+                          ctl.full ? Ph.arrowsIn : Ph.arrowsOut,
+                          ctl.full ? 'Leave the whole screen' : 'Whole screen',
+                          onFull,
                         ),
-                      ),
+                      ],
                     ),
-                    if (ctl.speed != 1)
-                      YfPress(onTap: () => showPlayerSheet(context), radius: 8, child: Tag(_StageState._x(ctl.speed))),
-                    b(
-                      ctl.full ? Ph.arrowsIn : Ph.arrowsOut,
-                      ctl.full ? 'Leave the whole screen' : 'Whole screen',
-                      onFull,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+                    child: Listener(
+                      onPointerDown: (_) => onLine(),
+                      child: Timeline(preview: preview),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
-                child: Listener(
-                  onPointerDown: (_) => onLine(),
-                  child: Timeline(preview: preview),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
+        // On its way to small or whole the picture has less room than they need.
         Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: ctl.full ? (MediaQuery.sizeOf(context).width < 480 ? 16 : 38) : 22,
-            children: [
-              if (ctl.full || wide)
-                _Round(
-                  PhFill.skipBack,
-                  'The one before',
-                  ctl.before.isEmpty && ctl.at < 5
-                      ? null
-                      : () {
-                          if (!touched()) return;
-                          ctl.previous();
-                        },
-                  size: 44,
-                  icon2: 20,
-                ),
-              _Round(Ph.arrowCounterClockwise, 'Back ${ctl.set.jump} seconds', () {
-                if (!touched()) return;
-                ctl.jump(-ctl.set.jump.toDouble());
-              }),
-              _Round(
-                ctl.playing ? PhFill.pause : PhFill.play,
-                ctl.playing ? 'Pause' : 'Play',
-                () {
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: ctl.full ? (MediaQuery.sizeOf(context).width < 480 ? 16 : 38) : 22,
+              children: [
+                if (ctl.full || wide)
+                  _Round(
+                    PhFill.skipBack,
+                    'The one before',
+                    ctl.before.isEmpty && ctl.at < 5
+                        ? null
+                        : () {
+                            if (!touched()) return;
+                            ctl.previous();
+                          },
+                    size: 44,
+                    icon2: 20,
+                  ),
+                _Round(Ph.arrowCounterClockwise, 'Back ${ctl.set.jump} seconds', () {
                   if (!touched()) return;
-                  ctl.toggle();
-                },
-                size: 68,
-                icon2: 30,
-              ),
-              _Round(Ph.arrowClockwise, 'On ${ctl.set.jump} seconds', () {
-                if (!touched()) return;
-                ctl.jump(ctl.set.jump.toDouble());
-              }),
-              if (ctl.full || wide)
+                  ctl.jump(-ctl.set.jump.toDouble());
+                }),
                 _Round(
-                  PhFill.skipForward,
-                  'The next one',
+                  ctl.playing ? PhFill.pause : PhFill.play,
+                  ctl.playing ? 'Pause' : 'Play',
                   () {
                     if (!touched()) return;
-                    if (!ctl.next()) ctl.say('Nothing comes after this.');
+                    ctl.toggle();
                   },
-                  size: 44,
-                  icon2: 20,
+                  size: 68,
+                  icon2: 30,
                 ),
-            ],
+                _Round(Ph.arrowClockwise, 'On ${ctl.set.jump} seconds', () {
+                  if (!touched()) return;
+                  ctl.jump(ctl.set.jump.toDouble());
+                }),
+                if (ctl.full || wide)
+                  _Round(
+                    PhFill.skipForward,
+                    'The next one',
+                    () {
+                      if (!touched()) return;
+                      if (!ctl.next()) ctl.say('Nothing comes after this.');
+                    },
+                    size: 44,
+                    icon2: 20,
+                  ),
+              ],
+            ),
           ),
         ),
       ],
@@ -1313,17 +1332,21 @@ class _ListeningState extends State<Listening> with SingleTickerProviderStateMix
     child: Center(
       child: AnimatedBuilder(
         animation: _c,
-        builder: (_, _) => Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 5,
-          children: [
-            for (var i = 0; i < 13; i++)
-              Container(
-                width: 6,
-                height: 12 + 34 * (0.5 + 0.5 * sin(_c.value * 2 * pi * (1 + i % 3) + i * 1.7)).abs(),
-                decoration: BoxDecoration(color: const Color(0xD9FFFFFF), borderRadius: BorderRadius.circular(3)),
-              ),
-          ],
+        // The small player has room for only half of them.
+        builder: (_, _) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 5,
+            children: [
+              for (var i = 0; i < 13; i++)
+                Container(
+                  width: 6,
+                  height: 12 + 34 * (0.5 + 0.5 * sin(_c.value * 2 * pi * (1 + i % 3) + i * 1.7)).abs(),
+                  decoration: BoxDecoration(color: const Color(0xD9FFFFFF), borderRadius: BorderRadius.circular(3)),
+                ),
+            ],
+          ),
         ),
       ),
     ),
@@ -1337,68 +1360,71 @@ class NoteBar extends StatelessWidget {
   final bool onPicture;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: note,
-    builder: (context, n, _) {
-      final light = onPicture || context.yf.isDark;
-      return AnimatedSwitcher(
-        duration: context.yfCalm ? Duration.zero : YfMotion.quick,
-        child: n == null
-            ? const SizedBox()
-            : Semantics(
-                key: ObjectKey(n),
-                liveRegion: true,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: light ? const Color(0xFFF2F4F6) : const Color(0xFF121416),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 0, n.action == null ? 16 : 4, 0),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(
-                                n.text,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: YfType.strong.copyWith(
-                                  fontSize: 14,
-                                  color: light ? const Color(0xFF121416) : Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (n.action != null)
-                            YfPress(
-                              onTap: () {
-                                note.value = null;
-                                n.run?.call();
-                              },
-                              radius: 12,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) => ValueListenableBuilder(
+      valueListenable: note,
+      builder: (context, n, _) {
+        final action = room.maxWidth < 260 ? null : n?.action;
+        final light = onPicture || context.yf.isDark;
+        return AnimatedSwitcher(
+          duration: context.yfCalm ? Duration.zero : YfMotion.quick,
+          child: n == null
+              ? const SizedBox()
+              : Semantics(
+                  key: ObjectKey(n),
+                  liveRegion: true,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: light ? const Color(0xFFF2F4F6) : const Color(0xFF121416),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, 0, action == null ? 16 : 4, 0),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                padding: const EdgeInsets.symmetric(vertical: 8),
                                 child: Text(
-                                  n.action!,
+                                  n.text,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                   style: YfType.strong.copyWith(
                                     fontSize: 14,
-                                    color: light ? const Color(0xFF16181B) : const Color(0xFFF2F4F6),
+                                    color: light ? const Color(0xFF121416) : Colors.white,
                                   ),
                                 ),
                               ),
                             ),
-                        ],
+                            if (action != null)
+                              YfPress(
+                                onTap: () {
+                                  note.value = null;
+                                  n.run?.call();
+                                },
+                                radius: 12,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                  child: Text(
+                                    action,
+                                    style: YfType.strong.copyWith(
+                                      fontSize: 14,
+                                      color: light ? const Color(0xFF16181B) : const Color(0xFFF2F4F6),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-      );
-    },
+        );
+      },
+    ),
   );
 }

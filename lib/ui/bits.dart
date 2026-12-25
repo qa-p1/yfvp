@@ -89,7 +89,15 @@ class Tag extends StatelessWidget {
         spacing: 4,
         children: [
           if (icon != null) Icon(icon, size: 13, color: Colors.white),
-          Text(text, style: YfType.numberSmall.weight(600).copyWith(color: Colors.white, height: 1.2)),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.fade,
+              style: YfType.numberSmall.weight(600).copyWith(color: Colors.white, height: 1.2),
+            ),
+          ),
         ],
       ),
     ),

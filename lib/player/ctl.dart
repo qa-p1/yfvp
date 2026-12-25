@@ -985,6 +985,8 @@ class Ctl extends ChangeNotifier {
 
   @override
   void dispose() {
+    // What is still on its way has nobody to tell any more.
+    _turn++;
     _clock?.cancel();
     _noteTimer?.cancel();
     super.dispose();

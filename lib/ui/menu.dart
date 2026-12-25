@@ -41,7 +41,9 @@ Future<void> shareVideo(BuildContext context, Video v, {double at = 0}) async {
 }
 
 /// Everything that can be done with a video, from any list.
-Future<void> showVideoMenu(BuildContext context, Video v) {
+Future<void> showVideoMenu(BuildContext from, Video v) {
+  // The list below may be new by the time something is chosen, and then the row it came from is gone. The page is not.
+  final context = Navigator.of(from).context;
   final app = context.app, lib = app.lib;
   return openSheet<void>(
     context,
