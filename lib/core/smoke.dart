@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../system/desk.dart';
@@ -18,6 +20,7 @@ void smoke(App app) {
 
   /// Stands still until the script has taken a picture.
   Future<void> show(String what) async {
+    if (Platform.isMacOS) await _drawn('$out.$what.png');
     final f = File('$out.$what');
     await f.writeAsString('');
     for (var i = 0; i < 150 && f.existsSync(); i++) {
@@ -100,8 +103,28 @@ void smoke(App app) {
       await ctl.engine?.setSmall(false);
       await wait(1200);
       r['after small'] = d.state;
+      // Another size again and again, while the video plays. This ended yfvp on Macs.
+      final still = d.state;
+      for (var i = 0; i < 40; i++) {
+        d.nudge(still, i.isEven ? 60 : 0);
+        await wait(i % 8 == 7 ? 400 : 60);
+      }
+      await wait(500);
+      r['after many sizes'] = d.state;
+      await show('sizes');
     }
     await File('$out.new').writeAsString(jsonEncode(r));
     await File('$out.new').rename(out);
   }());
+}
+
+/// What yfvp draws, from inside: a Mac lets no other program look at the screen before somebody allowed it.
+Future<void> _drawn(String to) async {
+  final view = WidgetsBinding.instance.renderViews.first;
+  // ignore: invalid_use_of_protected_member
+  final layer = view.layer! as OffsetLayer;
+  final image = await layer.toImage(Offset.zero & view.size * view.flutterView.devicePixelRatio);
+  final png = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  await File(to).writeAsBytes(png!.buffer.asUint8List());
 }

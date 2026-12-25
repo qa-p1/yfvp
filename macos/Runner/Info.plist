@@ -38,6 +38,10 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Flutter's newer way to draw ends yfvp when the window changes its size: flutter/flutter#197878. Out again once a stable
+	     Flutter has the repair, flutter/flutter#192522. -->
+	<key>FLTEnableImpeller</key>
+	<false/>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>

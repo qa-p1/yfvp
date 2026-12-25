@@ -116,7 +116,7 @@ def look(r):
             return "it did not become a small window above the others"
     if r["smallAt"] == r["smallAtLater"]:
         return "the small window stood still"
-    for when in ("again", "after full", "after a quick look", "after small"):
+    for when in ("again", "after full", "after a quick look", "after small", "after many sizes"):
         x = r[when]
         if x["full"] or x["top"] or any(abs(x[k] - w[k]) > 12 for k in ("x", "y", "width", "height")):
             return f"it did not come back as it was ({when})"
@@ -155,15 +155,18 @@ def once(a):
                 why = use(running.pid)
                 if why:
                     break
-                for step in ("window", "full", "small", "again"):
+                for step in ("window", "full", "small", "again", "sizes"):
                     if os.path.exists(f"{out}.{step}"):
                         print("  " + step, flush=True)
                         time.sleep(0.6)
-                        if a.picture:
+                        own = f"{out}.{step}.png"
+                        if a.picture and os.path.exists(own):
+                            shutil.copy(own, a.picture.replace(".png", f"-{step}.png"))
+                        elif a.picture:
                             picture(a.picture.replace(".png", f"-{step}.png"))
                         os.remove(f"{out}.{step}")
                 time.sleep(0.2)
-            if a.picture:
+            if a.picture and sys.platform != "darwin":  # a Mac asks somebody first, so yfvp draws its own
                 picture(a.picture)
         finally:
             if running.poll() is None:

@@ -141,7 +141,10 @@ jobs:
         run: python3 -u tool/smoke.py "$APP" --times 2 --seconds 60
       - name: The whole screen and the small window
         timeout-minutes: 5
-        run: python3 -u tool/smoke.py "$APP" --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
+        run: python3 -u tool/smoke.py "$APP" --times 1 --seconds 90 --window --picture smoke-macos.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-macos, path: 'smoke-macos*', if-no-files-found: ignore }
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}

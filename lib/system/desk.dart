@@ -332,6 +332,12 @@ class Desk extends Device {
       ..aspectRatio = shape;
   }
 
+  /// Larger than [state] said [from] by this much, for the test.
+  void nudge(Map<String, Object?> from, double by) {
+    double n(String k) => (from[k]! as num).toDouble();
+    _w?.bounds = Rect.fromLTWH(n('x'), n('y'), n('width') + by, n('height') + by / 2).toNative();
+  }
+
   /// What the window is now, for the test on every system.
   Map<String, Object?> get state {
     final w = _w;
