@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -16,6 +18,14 @@ class AppleEngine extends Engine {
   static const _do = MethodChannel('yfvp/player');
   late final StreamSubscription<Object?> _sub;
   double _w = 0, _h = 0;
+
+  Source? _source;
+  double _rate = 1;
+
+  /// True once the video comes out of plain files. Only those go faster than [_list].
+  bool _files = false;
+  Future<void>? _changing;
+  static const double _list = 2;
 
   Future<void> _codecs() async {
     if (await _do.invokeMethod<bool>('hevc', {'codec': 'av01.0.08M.08'}) ?? false) codecs = const ['av01', 'avc1'];
@@ -59,11 +69,18 @@ class AppleEngine extends Engine {
     loaded.value = 0;
     at.value = s.start;
     waiting.value = true;
+    _source = s;
+    // A file on the phone itself is one already.
+    _files = !s.live && !s.url.contains('.m3u8');
+    _changing = null;
+    _rate = s.rate;
+    fastest.value = 4;
+    if (s.rate > _list && !_files) unawaited(_changing = _toFiles(s).whenComplete(() => _changing = null));
     return _tell('open', {
       'url': s.url,
       'headers': s.headers,
       'start': s.start,
-      'rate': s.rate,
+      'rate': _files ? s.rate : min(s.rate, _list),
       'play': s.play,
       'language': s.language,
       'width': s.width.toDouble(),
@@ -82,7 +99,32 @@ class AppleEngine extends Engine {
   }
 
   @override
-  Future<void> rate(double r) => _tell('rate', {'to': r});
+  Future<void> rate(double r) async {
+    _rate = r;
+    await _tell<void>('rate', {'to': _files ? r : min(r, _list)});
+    final s = _source;
+    if (r > _list && !_files && s != null) unawaited(_changing ??= _toFiles(s).whenComplete(() => _changing = null));
+  }
+
+  /// Player.swift says why. The video goes on meanwhile, twice as fast.
+  Future<void> _toFiles(Source s) async {
+    var done = false;
+    try {
+      final f = await s.files?.call();
+      if (f != null && identical(s, _source))
+        done = await _tell<bool>('files', {'picture': f.picture, 'sound': f.sound}) ?? false;
+    } on Object catch (e) {
+      debugPrint('player: no files: $e');
+    }
+    if (!identical(s, _source)) return;
+    _files = done;
+    if (done) {
+      await _tell<void>('rate', {'to': _rate});
+    } else if (_rate > _list) {
+      fastest.value = _list;
+    }
+  }
+
   @override
   Future<void> volume(double v) => _tell('volume', {'to': v.clamp(0.0, 1.0)});
   @override
@@ -93,6 +135,7 @@ class AppleEngine extends Engine {
   Future<void> listen(bool on) => _tell('listen', {'on': on});
   @override
   Future<void> close() {
+    _source = null;
     playing.value = waiting.value = false;
     at.value = length.value = loaded.value = 0;
     return _tell('close');

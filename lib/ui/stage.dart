@@ -235,7 +235,7 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
         } else if (!ctl.held && d.dx.abs() > 34) {
           // Sideways: a little faster or slower than the usual.
           final s = ((ctl.set.holdSpeed + (d.dx / 60).truncate() * 0.25) * 4).round() / 4;
-          if (s != ctl.holding && s >= 0.5 && s <= 4) {
+          if (s != ctl.holding && s >= 0.5 && s <= ctl.fastest) {
             HapticFeedback.selectionClick();
             ctl.hold(s);
           }

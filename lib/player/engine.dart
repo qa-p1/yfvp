@@ -14,6 +14,7 @@ class Source {
     this.width = 0,
     this.height = 0,
     this.live = false,
+    this.files,
   });
   final String url;
   final String? sound;
@@ -29,6 +30,9 @@ class Source {
   final int width;
   final int height;
   final bool live;
+
+  /// Picture and sound of the same video in plain files, for a player that can only go fast with those. Null when there are none.
+  final Future<({String picture, String sound})> Function()? files;
 }
 
 /// What the lock screen, the headphones or the small window ask for.
@@ -44,6 +48,9 @@ abstract class Engine {
   final size = ValueNotifier<Size>(Size.zero);
   final small = ValueNotifier<bool>(false);
   final onTv = ValueNotifier<bool>(false);
+
+  /// The fastest that this video can go here.
+  final fastest = ValueNotifier<double>(4);
 
   void Function()? onEnd;
   void Function(String why)? onError;

@@ -7,7 +7,7 @@ on:
     paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
     inputs:
-      only: { description: 'check, android, ios, macos, windows, linux, or speed for how fast Apple really plays; empty for all', default: '' }
+      only: { description: 'check, android, ios, macos, windows, linux, speed for how fast Apple really plays, or phone for the real player on a simulated iPhone; empty for all', default: '' }
       mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-latest }
       tried: { description: 'on a Mac: the id of a run whose app is tried, instead of building it again', default: '' }
       video: { description: 'on Windows: ids of real videos that yfvp should also play there', default: '' }
@@ -77,6 +77,19 @@ jobs:
           echo "On the iPhone:"
           for k in list files; do for r in 2.25 3; do xcrun simctl spawn $id /tmp/s/phone $k http://127.0.0.1:8765 $r || true; done; done
           kill $(cat /tmp/s/pid)
+
+  # yfvp's own player there: holding for more than twice the speed, and coming back after another app had the sound.
+  phone:
+    if: ${{ inputs.only == 'phone' }}
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug -t tool/phone/hold.dart
+      - run: python3 tool/phone/hold.py build/ios/iphonesimulator/Runner.app
 
   android:
     outputs:

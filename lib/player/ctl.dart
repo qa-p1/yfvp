@@ -183,6 +183,7 @@ class Ctl extends ChangeNotifier {
       old?.waiting.removeListener(_changed);
       old?.sideways.removeListener(_changed);
       old?.small.removeListener(_changed);
+      old?.fastest.removeListener(_capped);
       unawaited(old?.close());
       engine = want;
       want.at.addListener(_tick);
@@ -191,6 +192,7 @@ class Ctl extends ChangeNotifier {
       want.waiting.addListener(_changed);
       want.sideways.addListener(_changed);
       want.small.addListener(_changed);
+      want.fastest.addListener(_capped);
       want.onEnd = _ended;
       want.onError = _broke;
       want.onAsk = _asked;
@@ -219,7 +221,14 @@ class Ctl extends ChangeNotifier {
         } else if (e.wantsOne) {
           final u = await hls.open(saved.picture, saved.sound!);
           if (u == null) throw const Failure('The saved file is damaged. Delete it and save it again.');
-          src = Source(url: '$u', start: start, rate: speed, play: play);
+          final p = saved.picture?.url, a = saved.sound!.url;
+          src = Source(
+            url: '$u',
+            start: start,
+            rate: speed,
+            play: play,
+            files: p == null ? null : () async => (picture: p, sound: a),
+          );
         } else {
           src = Source(
             url: (saved.picture ?? saved.sound!).url,
@@ -300,6 +309,14 @@ class Ctl extends ChangeNotifier {
     final wide = (h * 16 / 9).ceil();
     final sound = pickSound(st.formats, codecs: e.wantsOne ? const ['mp4a'] : const ['opus', 'mp4a']);
     final language = sound?.lang ?? '';
+    final picture = pickPicture(st.formats, h, codecs: e.codecs, hdr: set.hdr);
+    final files = st.live || picture == null || sound == null || !picture.mime.contains('mp4')
+        ? null
+        : () async {
+            final v = _feed(st, picture), a = _feed(st, sound);
+            await Future.wait([v.begin(), a.begin()]);
+            return (picture: '${await hls.feed(v)}', sound: '${await hls.feed(a)}');
+          };
     Source one(String url) => Source(
       url: url,
       headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
@@ -310,8 +327,8 @@ class Ctl extends ChangeNotifier {
       width: tall ? h : wide,
       height: tall ? wide : h,
       live: st.live,
+      files: files,
     );
-    final picture = pickPicture(st.formats, h, codecs: e.codecs, hdr: set.hdr);
     if (st.live) {
       if (st.hls == null) throw const Failure('This stream does not want to play.');
       return e.wantsOne ? one(st.hls!) : _list(st, 0, play);
@@ -322,7 +339,7 @@ class Ctl extends ChangeNotifier {
       if (st.hls != null && !exact && tries < 2) return one(st.hls!);
       if (picture != null && sound != null) {
         final u = await hls.open(picture, sound, agent: st.agent);
-        if (u != null) return Source(url: '$u', start: start, rate: speed, play: play);
+        if (u != null) return Source(url: '$u', start: start, rate: speed, play: play, files: files);
       }
       return one(st.hls ?? (throw const Failure('This video does not want to play.')));
     }
@@ -540,7 +557,7 @@ class Ctl extends ChangeNotifier {
 
   void setSpeed(double s, {bool keep = true}) {
     speed = (s * 100).roundToDouble() / 100;
-    speed = speed.clamp(0.25, 4).toDouble();
+    speed = speed.clamp(0.25, fastest).toDouble();
     unawaited(engine?.rate(now));
     final id = video?.channelId;
     if (keep && set.perChannel && id != null) {
@@ -550,10 +567,26 @@ class Ctl extends ChangeNotifier {
     notifyListeners();
   }
 
+  double get fastest => engine?.fastest.value ?? 4;
+
+  /// The player found out that this video can't go that fast here.
+  void _capped() {
+    final top = fastest;
+    if (now <= top) return;
+    if (holding != null) {
+      holding = top;
+    } else {
+      speed = top;
+    }
+    unawaited(engine?.rate(now));
+    say('This video goes up to ${top.toStringAsFixed(top == top.roundToDouble() ? 0 : 2)}×.');
+    notifyListeners();
+  }
+
   /// A finger rests on the video.
   void hold(double s) {
     if (video?.live ?? true) return;
-    holding = s.clamp(0.25, 4).toDouble();
+    holding = s.clamp(0.25, fastest).toDouble();
     unawaited(engine?.rate(holding!));
     if (!playing) unawaited(engine?.play());
     notifyListeners();
