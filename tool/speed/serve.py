@@ -7,19 +7,10 @@
 import os
 import re
 import struct
-import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HERE = sys.argv[2]
-
-
-def make():
-    pieces = ["-f", "mp4", "-movflags", "+dash+delay_moov+global_sidx+default_base_moof", "-frag_duration", "5000000"]
-    run = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i"]
-    picture = ["testsrc2=s=640x360:r=30:d=120", "-c:v", "libx264", "-preset", "veryfast", "-crf", "34", "-pix_fmt", "yuv420p"]
-    subprocess.run([*run, *picture, "-g", "150", "-keyint_min", "150", "-sc_threshold", "0", *pieces, f"{HERE}/v.mp4"], check=True)
-    subprocess.run([*run, "sine=440:d=120:r=44100", "-c:a", "aac", "-b:a", "64k", *pieces, f"{HERE}/a.mp4"], check=True)
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def index(name):
@@ -50,7 +41,7 @@ class Serve(BaseHTTPRequestHandler):
         if name == "all.m3u8":
             body = (
                 '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Original",DEFAULT=YES,'
-                'AUTOSELECT=YES,URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=500000,CODECS="avc1.64001e,mp4a.40.2",RESOLUTION=640x360,AUDIO="a"\nv.m3u8\n'
+                'AUTOSELECT=YES,URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=500000,CODECS="avc1.64000d,mp4a.40.2",RESOLUTION=320x180,AUDIO="a"\nv.m3u8\n'
             ).encode()
         elif name.endswith(".m3u8"):
             body = index(name[0]).encode()
@@ -81,5 +72,4 @@ class Serve(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    make()
     ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Serve).serve_forever()

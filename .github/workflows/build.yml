@@ -65,9 +65,8 @@ jobs:
     runs-on: ${{ inputs.mac || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
-      - run: which ffmpeg || brew install -q ffmpeg
       - run: |
-          mkdir -p /tmp/s && (python3 tool/speed/serve.py 8765 /tmp/s & echo $! > /tmp/s/pid)
+          mkdir -p /tmp/s && (python3 tool/speed/serve.py 8765 & echo $! > /tmp/s/pid)
           for i in $(seq 60); do curl -sf http://127.0.0.1:8765/v.m3u8 > /dev/null && break; sleep 1; done
           make() { "$@" 2> /tmp/s/why || "$@" -D OLD_TAP || { cat /tmp/s/why; exit 1; }; }
           make swiftc -O tool/speed/speed.swift -o /tmp/s/mac
