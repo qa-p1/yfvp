@@ -9,6 +9,7 @@ on:
     inputs:
       only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
       mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-latest }
+      tried: { description: 'on a Mac: the id of a run whose app is tried, instead of building it again', default: '' }
       video: { description: 'on Windows: ids of real videos that yfvp should also play there', default: '' }
       # The draft of a release without a tag. GitHub sets the tag when the maker publishes it.
       release: { description: 'like v1.0.0, to make its draft from this commit', default: '' }
@@ -104,29 +105,43 @@ jobs:
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
     runs-on: ${{ inputs.mac || 'macos-latest' }} # Apple's chip, like the Macs of today
+    permissions: { contents: read, actions: read }
+    env:
+      APP: build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp
     steps:
       - uses: actions/checkout@v4
       - name: The newest Xcode here
+        if: ${{ !inputs.tried }}
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - uses: subosito/flutter-action@v2
+        if: ${{ !inputs.tried }}
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - name: Build the app and the disk image
+        if: ${{ !inputs.tried }}
         run: |
           flutter build macos --release --dart-define=COMMIT=$GITHUB_SHA
-          APP=build/macos/Build/Products/Release/yfvp.app
+          APP=${APP%/Contents/*}
           # For Macs with Apple's own chip and with Intel's.
           [ "$(lipo -archs "$APP/Contents/MacOS/yfvp" | wc -w)" -eq 2 ]
           codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$APP"
           mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname yfvp -srcfolder dmg -ov -format UDZO yfvp-macos.dmg
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.tried }}
         with: { name: macos, path: yfvp-macos.dmg }
+      - name: The app another run built
+        if: ${{ inputs.tried }}
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.tried }}' }
+        run: |
+          gh run download "$RUN" --name macos --dir got
+          hdiutil attach got/yfvp-macos.dmg -mountpoint "$RUNNER_TEMP/yfvp" -nobrowse -readonly
+          mkdir -p "${APP%/yfvp.app/*}" && cp -R "$RUNNER_TEMP/yfvp/yfvp.app" "${APP%/yfvp.app/*}/"
       - name: It plays
         timeout-minutes: 5
-        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 2 --seconds 60
+        run: python3 -u tool/smoke.py "$APP" --times 2 --seconds 60
       - name: The whole screen and the small window
         timeout-minutes: 5
-        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
+        run: python3 -u tool/smoke.py "$APP" --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}

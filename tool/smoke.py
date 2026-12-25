@@ -8,6 +8,7 @@ It has a library of its own in a folder of its own, never goes out to the intern
 """
 
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -72,6 +73,23 @@ def stuck(pid):
     print("What it was doing after a while:", said[at : at + 9000] if at >= 0 else said[-1500:], sep="\n", flush=True)
 
 
+def crash(pid):
+    """What the system wrote about a crash of this one: the reason, and where it was."""
+    for f in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/yfvp*.ips")):
+        with open(f, encoding="utf-8", errors="replace") as o:
+            try:
+                r = json.loads(o.read().split("\n", 1)[1])
+            except (IndexError, ValueError):
+                continue
+        if r.get("pid") != pid:
+            continue
+        images = r.get("usedImages", [])
+        frames = r.get("threads", [{}])[r.get("faultingThread", 0)].get("frames", [])[:25]
+        where = [f"{images[x['imageIndex']].get('name', '?')} {x.get('symbol', x.get('imageOffset'))}" for x in frames]
+        return "\n".join([str(r.get("exception")), str(r.get("termination")), str(r.get("asi")), *where])
+    return "no report of a crash"
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("app")
@@ -114,7 +132,7 @@ def once(a):
     env["YFVP_MPV_LOG"] = mpv = os.path.join(folder, "mpv.txt")
     if a.window:
         env["YFVP_SMOKE_WINDOW"] = "1"
-    why = None
+    why = r = None
     with open(log, "wb") as to:
         # Last in the queue for the processor: a machine without a graphics card must still answer while yfvp draws.
         polite = [] if sys.platform == "win32" else ["nice", "-n", "15"]
@@ -169,6 +187,11 @@ def once(a):
             with open(mpv, encoding="utf-8", errors="replace") as f:
                 print("What the player wrote:", f.read()[-9000:], sep="\n")
         print("FAILED:", why)
+        if sys.platform == "darwin" and "GITHUB_ACTIONS" in os.environ:
+            # The Intel machines there sometimes die before their log is kept. A note is sent at once.
+            time.sleep(4)  # the system writes its report about a crash a moment later
+            note = f"{why}\n{r}\n{crash(running.pid)}"
+            print("::error title=smoke::" + note[:3900].replace("%", "%25").replace("\r", "").replace("\n", "%0A"), flush=True)
         sys.exit(1)
     shutil.rmtree(folder, ignore_errors=True)
     print("It plays.")
