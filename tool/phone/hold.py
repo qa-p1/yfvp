@@ -68,13 +68,20 @@ try:
             parts.append((x["part"], []))
         parts[-1][1].append(x)
     # The last part of every speed, when it has had its time to get there.
-    want = {4: 2.25, 5: 3, 6: 1, 8: 2.5, 9: 1, 12: 1, 13: 1, 15: 2, 16: 1}
     for i, (name, x) in enumerate(parts):
         late = x[len(x) // 2 :]
         long = (late[-1]["t"] - late[0]["t"]) / 1000 or 1
         went, stood = (late[-1]["at"] - late[0]["at"]) / long, sum(a["waiting"] for a in x) / len(x)
         back = min([b["at"] - a["at"] for a, b in zip(x, x[1:])] or [0])
-        ok = i not in want or abs(went - want[i]) < 0.3 * want[i] and not late[-1]["waiting"]
+        # The first one still loads, one is over at once, and the one without files goes no faster than twice.
+        want = float(name) if name[0].isdigit() and i > 1 and long > 0.5 else None
+        want = want and min(want, x[-1]["fastest"])
+        ok = not want or abs(went - want) < 0.2 * want and not late[-1]["waiting"]
+        if name == "cut":  # Quiet at first, and then it goes on although nobody says that it may.
+            early = [a for a in x if a["t"] - x[0]["t"] < 1500]
+            ok = early[-1]["at"] - early[3]["at"] < 0.2 and went > 0.7
+        if name == "paused":
+            ok = x[-1]["at"] - x[5]["at"] < 0.1
         print(f"{'OK  ' if ok else 'BAD '} {i:2} asked {name}: went {went:.2f}, waiting {stood:.0%} of the time, largest step back {back:.2f} s, at most {x[-1]['fastest']}, {x[-1]['error']}")
         if not ok:
             bad.append(f"{i} asked {name}: went {went:.2f}")
@@ -89,7 +96,7 @@ try:
         sim("launch", OTHER, *(["--polite", str(polite)] if polite else []))
         time.sleep(3)
         on, now = goes()
-        print(f"     during it: {'plays' if on else 'quiet'}, {now}")
+        print(f"     during it: {'plays, because the simulator lets both' if on else 'quiet'}, {now}")
         time.sleep(seconds - 5.5)
         if not polite:
             sim("terminate", OTHER)

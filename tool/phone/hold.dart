@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:yfvp/player/apple.dart';
 import 'package:yfvp/player/engine.dart';
@@ -51,7 +52,7 @@ Future<void> main() async {
   await hold(1, 3000);
   // A second hold, short ones, and one that is over before anything is ready.
   await e.seek(2);
-  await hold(1, 1500);
+  await say('again', 1500);
   await hold(2.5, 4000);
   await hold(1, 2000);
   await e.open(list());
@@ -71,5 +72,12 @@ Future<void> main() async {
   await say('new', 3000);
   await hold(3, 5000);
   await hold(1, 2000);
+  await say('before', 3000);
+  await const MethodChannel('yfvp/player').invokeMethod<void>('cut');
+  await say('cut', 10000);
+  await e.pause();
+  await const MethodChannel('yfvp/player').invokeMethod<void>('cut');
+  await say('paused', 7000);
+  await e.play();
   await say('sound', 1 << 30);
 }
