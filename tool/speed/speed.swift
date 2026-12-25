@@ -21,10 +21,16 @@ func tap(_ item: AVPlayerItem, _ track: AVAssetTrack) {
       Heard.frames += got.pointee
       if top > 0.01 { Heard.loud += got.pointee }
     })
-  var t: MTAudioProcessingTap?
-  guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &c, kMTAudioProcessingTapCreationFlag_PostEffects, &t) == noErr else { return }
   let p = AVMutableAudioMixInputParameters(track: track)
-  p.audioTapProcessor = t
+  #if OLD_TAP
+    var t: Unmanaged<MTAudioProcessingTap>?
+    guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &c, kMTAudioProcessingTapCreationFlag_PostEffects, &t) == noErr else { return }
+    p.audioTapProcessor = t?.takeRetainedValue()
+  #else
+    var t: MTAudioProcessingTap?
+    guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &c, kMTAudioProcessingTapCreationFlag_PostEffects, &t) == noErr else { return }
+    p.audioTapProcessor = t
+  #endif
   let mix = AVMutableAudioMix()
   mix.inputParameters = [p]
   item.audioMix = mix
