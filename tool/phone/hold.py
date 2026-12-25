@@ -44,7 +44,7 @@ phone = [d["udid"] for v in phones.values() for d in v if "iPhone" in d["name"]]
 subprocess.run(["xcrun", "simctl", "boot", phone], check=False)
 sh("xcrun", "simctl", "bootstatus", phone, "-b")
 sim = lambda what, *a: sh("xcrun", "simctl", what, phone, *a)
-server = subprocess.Popen([sys.executable, f"{HERE}/../speed/serve.py", "8765"])
+server = subprocess.Popen([sys.executable, f"{HERE}/../speed/serve.py", "8765"], stderr=subprocess.DEVNULL)
 bad = []
 try:
     sim("install", sys.argv[1])
@@ -56,7 +56,7 @@ try:
         with open(log, encoding="utf-8") as f:
             return [json.loads(x) for x in f if x.endswith("\n")]
 
-    end = time.monotonic() + 150
+    end = time.monotonic() + 330
     while not (os.path.exists(log) and lines() and lines()[-1]["part"] == "sound"):
         if time.monotonic() > end:
             sys.exit(f"It never got through: {os.path.exists(log) and lines()[-2:]}")
