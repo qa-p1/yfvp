@@ -16,6 +16,7 @@ What changed in each version of yfvp, newest first.
 - **Videos always start:** when YouTube refuses a video to the player, yfvp tries the next way at once, and never waits for ever.
 - **Computers:** a small window that stays above the others, media keys, real full screen, and files or addresses dropped on the window.
 - **Small window:** closing it always gives the window its old place and size back, also straight from the whole screen.
+- **Mac:** the window has its old place and size again after the whole screen.
 - **Linux:** the window always fits the screen, also right after the start.
 - **One window:** opening yfvp a second time brings the first to the front, in the place and size it had.
 - **Icons:** yfvp's own on every system.

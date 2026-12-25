@@ -150,15 +150,27 @@ class Desk extends Device {
       case WindowMovedEvent() || WindowResizedEvent() || WindowMaximizedEvent() || WindowRestoredEvent():
         _keep?.cancel();
         _keep = Timer(const Duration(milliseconds: 500), _remember);
+      case WindowEnteredFullScreenEvent():
+        _beforeFull ??= _large; // it began with the system's own button
       case WindowExitedFullScreenEvent():
-        _beforeFull = null; // the next time may begin with the system's own button
+        _afterFull();
         onFullEnded?.call();
       default:
     }
   }
 
+  /// A Mac may give the window the size it was made with, not the one it had before the whole screen.
+  void _afterFull() {
+    final w = _w, r = _beforeFull;
+    _beforeFull = null;
+    if (!Platform.isMacOS || w == null || r == null || small.value || _moving || _wasLargest || !_seen(r)) return;
+    w.bounds = (_large = r).toNative();
+  }
+
   void _remember() {
     final w = _w;
+    // On the way back from the whole screen it has no size of its own yet.
+    if (Platform.isMacOS && _beforeFull != null) return;
     if (w == null || !_placed || _moving || w.isFullScreen || w.isMinimized || !w.isVisible) return;
     if (small.value) {
       _tiny = w.bounds.toRect();
@@ -198,7 +210,8 @@ class Desk extends Device {
   Future<void> setFull(bool on) async {
     final w = _w;
     if (w == null || w.isFullScreen == on || small.value) return;
-    if (on) {
+    // Not while a Mac is still on its way back from the last time.
+    if (on && !(Platform.isMacOS && _beforeFull != null)) {
       _before(w);
       _beforeFull = _large;
     }
@@ -231,6 +244,8 @@ class Desk extends Device {
           await Future<void>.delayed(Duration(milliseconds: Platform.isMacOS ? 700 : 150));
           // Not what it measured on the way.
           _large = before ?? _large;
+        } else if (_beforeFull case final r? when Platform.isMacOS) {
+          _large = r; // it is still on its way back from the whole screen
         } else {
           _before(w);
         }
