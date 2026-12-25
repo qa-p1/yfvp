@@ -20,7 +20,7 @@ import 'support/fake.dart';
 
 void main() {
   final a = Platform.environment['YFVP_RECORDED'];
-  final ways = (Platform.environment['MONKEY'] ?? '1-12').split('-').map(int.parse).toList();
+  final ways = (Platform.environment['MONKEY'] ?? '1-24').split('-').map(int.parse).toList();
   final kept = <String, J>{};
   J web(String p) => kept[p] ??= () {
     final f = File('$a/extractor/src/test/resources/mocks/v1/org/schabi/newpipe/extractor/services/youtube/$p.json');
