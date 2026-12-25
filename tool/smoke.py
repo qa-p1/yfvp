@@ -149,7 +149,9 @@ def once(a):
                     break
                 if inside and time.monotonic() > inside:
                     inside = None
+                    began = time.monotonic()
                     stuck(running.pid)
+                    end += time.monotonic() - began  # yfvp waits for us meanwhile
                 why = use(running.pid)
                 if why:
                     break
