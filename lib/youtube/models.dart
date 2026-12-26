@@ -17,6 +17,7 @@ class Video {
     this.short = false,
     this.members = false,
     this.file,
+    this.tall,
   });
 
   final String id;
@@ -38,11 +39,14 @@ class Video {
   /// The path of the person's own file. Such a video has nothing to do with YouTube.
   final String? file;
 
+  /// The upright picture of a Short, in the size a list needs.
+  final String? tall;
+
   bool get mine => file != null;
   String get thumb => 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
 
   /// Shorts have an upright one.
-  String get thumbTall => 'https://i.ytimg.com/vi/$id/oar2.jpg';
+  String get thumbTall => tall ?? 'https://i.ytimg.com/vi/$id/oar2.jpg';
   String get thumbBig => 'https://i.ytimg.com/vi/$id/hq720.jpg';
   Uri link([num at = 0]) => Uri.parse('https://youtu.be/$id${at >= 1 ? '?t=${at.floor()}' : ''}');
 
@@ -71,6 +75,7 @@ class Video {
     short: short ?? this.short,
     members: members,
     file: file,
+    tall: tall,
   );
 
   J toJson() => {

@@ -1,67 +1,150 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
 import '../core/failure.dart';
 import '../core/say.dart';
+import '../data/faces.dart';
 import '../youtube/models.dart';
 import 'app.dart';
 import 'brand.dart';
 import 'menu.dart';
 import 'web_image.dart';
 
-class Pic extends StatelessWidget {
-  const Pic(this.url, {super.key, this.other, this.fit = BoxFit.cover, this.empty});
+/// A picture from the internet. It comes softly, and when the internet was away it tries again by itself.
+class Pic extends StatefulWidget {
+  const Pic(this.url, {super.key, this.other, this.fit = BoxFit.cover, this.empty, this.width, this.onGone});
   final String? url;
   final String? other;
   final BoxFit fit;
   final Widget? empty;
 
+  /// How wide it is shown, for pictures that come much larger than that.
+  final double? width;
+
+  /// There is no picture at this address.
+  final VoidCallback? onGone;
+
+  @override
+  State<Pic> createState() => _PicState();
+}
+
+class _PicState extends State<Pic> {
+  int _turn = 0;
+  ValueNotifier<int>? _back;
+
+  void _stop() {
+    _back?.removeListener(_again);
+    _back = null;
+  }
+
+  void _again() {
+    _stop();
+    if (mounted) setState(() => _turn++);
+  }
+
+  @override
+  void didUpdateWidget(Pic old) {
+    super.didUpdateWidget(old);
+    if (old.url == widget.url) return;
+    _stop();
+    _turn = 0;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  void _failed(Object e) {
+    if (e is Failure) {
+      _back ??= context.app.pictures.back..addListener(_again);
+    } else if (e is HttpException && widget.onGone != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onGone!() : null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hole = empty ?? ColoredBox(color: context.yf.line);
-    if (url == null) return hole;
+    final hole = widget.empty ?? ColoredBox(color: context.yf.line);
+    if (widget.url == null) return hole;
+    final w = widget.width;
     return Image(
-      image: WebImage(context.app.pictures, url!, other: other),
-      fit: fit,
+      image: WebImage(
+        context.app.pictures,
+        widget.url!,
+        other: widget.other,
+        // In steps, so that a window that is pulled larger does not read it again with every pixel.
+        width: w == null ? null : (w * MediaQuery.devicePixelRatioOf(context) / 64).ceil() * 64,
+        turn: _turn,
+      ),
+      fit: widget.fit,
       gaplessPlayback: true,
       excludeFromSemantics: true,
-      frameBuilder: (_, child, frame, now) => frame == null && !now ? hole : child,
-      errorBuilder: (_, _, _) => hole,
+      frameBuilder: (context, child, frame, now) => now
+          ? child
+          : Stack(
+              fit: StackFit.passthrough,
+              children: [
+                hole,
+                AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: context.yfCalm ? Duration.zero : const Duration(milliseconds: 180),
+                  child: child,
+                ),
+              ],
+            ),
+      errorBuilder: (_, e, _) {
+        _failed(e);
+        return hole;
+      },
     );
   }
 }
 
+/// The round picture of a channel, and its first letter until that has come.
 class Avatar extends StatelessWidget {
-  const Avatar({super.key, required this.name, this.url, this.id, this.size = 40});
+  const Avatar({super.key, required this.name, this.url, this.id, this.of, this.size = 40});
   final String name;
   final String? url;
 
   /// Of the channel. With it the picture is found when the list did not bring one.
   final String? id;
+
+  /// A video of the channel, for lists that do not even say which channel it is.
+  final Video? of;
   final double size;
 
   @override
   Widget build(BuildContext context) {
+    final faces = context.app.faces, known = id != null && id!.isNotEmpty;
+    if (!known && of == null) return _round(context, url, null);
+    if (known) faces.learn(id, url);
+    return ListenableBuilder(
+      listenable: faces,
+      builder: (context, _) {
+        final own = known ? id! : faces.owner(of!);
+        final u = url != null && !faces.isGone(url!) ? Faces.sized(url!) : (known ? faces.of(id!) : faces.face(of!));
+        return _round(context, u, own == null || u == null ? null : () => faces.gone(own, u));
+      },
+    );
+  }
+
+  Widget _round(BuildContext context, String? url, VoidCallback? onGone) {
     final p = context.yf;
-    final letter = name.isEmpty ? '?' : name.characters.first.toUpperCase();
-    final face = url;
-    if (face == null && id != null && id!.isNotEmpty) {
-      final faces = context.app.faces;
-      return ListenableBuilder(
-        listenable: faces,
-        builder: (_, _) => Avatar(name: name, url: faces.of(id!), size: size),
-      );
-    }
     return ClipOval(
       child: SizedBox.square(
         dimension: size,
         child: Pic(
           url,
+          onGone: onGone,
           empty: ColoredBox(
             color: p.accentSoft,
             child: Center(
               child: Text(
-                letter,
+                name.isEmpty ? '?' : name.characters.first.toUpperCase(),
                 style: YfType.strong.copyWith(fontSize: size * 0.42, color: p.accentText),
               ),
             ),
@@ -170,7 +253,7 @@ String factsOf(Video v, {bool channel = true}) => [
   if (v.live && v.views != null)
     '${count(v.views!)} watching'
   else if (v.views != null && v.views! > 0)
-    '${count(v.views!)} views',
+    views(v.views!),
   if (v.at != null) ago(v.at!),
 ].join(', ');
 
@@ -200,13 +283,18 @@ class VideoCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (!inChannel && v.channel.isNotEmpty) ...[
-              GestureDetector(
-                onTap: v.channelId == null
-                    ? null
-                    : () => openChannel(context, v.channelId!, name: v.channel, avatar: v.avatar),
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 10, top: 1),
-                  child: Avatar(name: v.channel, url: v.avatar, id: v.channelId, size: 38),
+              Semantics(
+                button: true,
+                label: 'Open ${v.channel}',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => openChannelOf(context, v),
+                  onLongPress: menu,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 10, top: 1, bottom: 8),
+                    child: Avatar(name: v.channel, url: v.avatar, id: v.channelId, of: v, size: 38),
+                  ),
                 ),
               ),
             ],
@@ -341,6 +429,105 @@ class Waiting extends StatelessWidget {
   );
 }
 
+/// Grey shapes where videos will stand, so that the page has its form before they come.
+class Holes extends StatefulWidget {
+  const Holes({super.key, this.rows = false, this.count = 3});
+
+  /// A small picture with lines beside it, instead of a large one with lines below.
+  final bool rows;
+  final int count;
+  @override
+  State<Holes> createState() => _HolesState();
+}
+
+class _HolesState extends State<Holes> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    context.yfCalm ? _c.stop() : _c.repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.yf.line;
+    Widget line(double part) => Align(
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: part,
+        child: Container(
+          height: 13,
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(7)),
+        ),
+      ),
+    );
+    Widget picture(double r) => AspectRatio(
+      aspectRatio: 16 / 9,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(r)),
+      ),
+    );
+    final words = Expanded(
+      child: Column(spacing: 9, crossAxisAlignment: CrossAxisAlignment.start, children: [line(0.92), line(0.5)]),
+    );
+    Widget one() => widget.rows
+        ? Row(
+            spacing: 12,
+            children: [
+              SizedBox(width: 148, child: picture(14)),
+              words,
+            ],
+          )
+        : Column(
+            spacing: 12,
+            children: [
+              picture(YfRadii.card),
+              Row(
+                spacing: 10,
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                  ),
+                  words,
+                ],
+              ),
+            ],
+          );
+    return Semantics(
+      label: 'Loading',
+      child: ExcludeSemantics(
+        child: FadeTransition(
+          opacity: Tween(begin: 1.0, end: 0.45).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+          child: LayoutBuilder(
+            builder: (_, box) {
+              final cols = VideoGrid.columns(box.maxWidth);
+              return Column(
+                spacing: widget.rows ? 16 : 22,
+                children: [
+                  for (var r = 0; r < widget.count; r++)
+                    if (cols == 1)
+                      one()
+                    else
+                      Row(spacing: 16, children: [for (var i = 0; i < cols; i++) Expanded(child: one())]),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A small text that is a button: "Hidden: 3 Shorts".
 class TextLink extends StatelessWidget {
   const TextLink(this.text, {super.key, required this.onTap});
@@ -373,11 +560,13 @@ class VideoGrid extends StatelessWidget {
   final int count;
   final Widget Function(BuildContext context, int i) builder;
 
+  /// How many stand beside each other.
+  static int columns(double width) => width < 520 ? 1 : (width / 330).ceil().clamp(1, 8);
+
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, c) {
-      final n = (c.crossAxisExtent / 330).ceil().clamp(1, 8);
-      final cols = c.crossAxisExtent < 520 ? 1 : n;
+      final cols = columns(c.crossAxisExtent);
       if (cols == 1) {
         return SliverList.separated(
           itemCount: count,

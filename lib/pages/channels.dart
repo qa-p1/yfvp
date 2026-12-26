@@ -76,22 +76,13 @@ class _ChannelsPageState extends State<ChannelsPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 6,
                   children: [
-                    Head(
-                      '${lib.follows.length} ${lib.follows.length == 1 ? 'channel' : 'channels'}',
-                      onTap: () => openPage(context, const AllChannelsPage()),
-                    ),
-                    // The strip goes to the edge of the screen, past the page's own margin.
-                    SizedBox(
-                      height: 98 * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.4),
-                      child: LayoutBuilder(
-                        builder: (_, c) => OverflowBox(
-                          maxWidth: c.maxWidth + 40,
-                          child: FaceRail([
-                            for (final c in now.order)
-                              if (group?.channels.contains(c.id) ?? true) c,
-                          ], fresh: now.fresh),
-                        ),
-                      ),
+                    Head(many(lib.follows.length, 'channel'), onTap: () => openPage(context, const AllChannelsPage())),
+                    ToEdge(
+                      height: 98,
+                      child: FaceRail([
+                        for (final c in now.order)
+                          if (group?.channels.contains(c.id) ?? true) c,
+                      ], fresh: now.fresh),
                     ),
                     if (lib.groups.isNotEmpty)
                       YfChips<String?>(
@@ -109,7 +100,7 @@ class _ChannelsPageState extends State<ChannelsPage> {
                 child: f.failure != null
                     ? TroubleCard(f.failure!, again: () => _load(fresh: true))
                     : f.loading && r.show.isEmpty
-                    ? const Waiting()
+                    ? const Holes()
                     : FeedEnd(
                         title: r.show.isEmpty ? 'Nothing new.' : 'That is everything new.',
                         text: 'New videos come when your channels make them.',
@@ -266,7 +257,7 @@ class ChannelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.yf;
-    final facts = line ?? [?c.handle, if (c.followers != null) '${count(c.followers!)} followers'].join(', ');
+    final facts = line ?? [?c.handle, if (c.followers != null) many(c.followers!, 'follower')].join(', ');
     return Row(
       children: [
         Expanded(

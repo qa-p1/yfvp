@@ -105,7 +105,7 @@ class _FactsState extends State<_Facts> {
     final text = a?.text ?? ctl.stream?.text ?? '';
     final on = lib.isFollowing(v.channelId);
     final facts = [
-      if (v.views != null) '${count(v.views!)} ${v.live ? 'watching' : 'views'}',
+      if (v.views != null) v.live ? '${count(v.views!)} watching' : views(v.views!),
       if (v.at != null) ago(v.at!),
     ].join(', ');
     return Column(
@@ -149,9 +149,7 @@ class _FactsState extends State<_Facts> {
               Expanded(
                 child: YfPress(
                   radius: 16,
-                  onTap: v.channelId == null
-                      ? null
-                      : () => openChannel(context, v.channelId!, name: v.channel, avatar: v.avatar),
+                  onTap: () => openChannelOf(context, v),
                   child: Row(
                     spacing: 10,
                     children: [
@@ -167,10 +165,7 @@ class _FactsState extends State<_Facts> {
                               style: YfType.strong.copyWith(color: p.ink),
                             ),
                             if (a?.followers != null)
-                              Text(
-                                '${count(a!.followers!)} followers',
-                                style: YfType.caption.copyWith(color: p.inkSoft),
-                              ),
+                              Text(many(a!.followers!, 'follower'), style: YfType.caption.copyWith(color: p.inkSoft)),
                           ],
                         ),
                       ),

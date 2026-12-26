@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show Size;
 import '../core/failure.dart';
 import '../core/say.dart';
 import '../core/web.dart';
+import '../ui/web_image.dart';
 import '../data/library.dart';
 import '../data/rules.dart';
 import '../data/settings.dart';
@@ -40,6 +41,7 @@ class Ctl extends ChangeNotifier {
     required this.lib,
     required this.rules,
     required this.web,
+    required this.pictures,
     required this.hls,
     required this.saver,
     required this.account,
@@ -51,6 +53,7 @@ class Ctl extends ChangeNotifier {
   final Library lib;
   final Rules rules;
   final Web web;
+  final Pictures pictures;
   final LocalHls hls;
   final Saver saver;
   final Account account;
@@ -338,16 +341,10 @@ class Ctl extends ChangeNotifier {
     await _aroundButtons();
     if (v.mine) return;
     try {
-      var r = await web.send('GET', Uri.parse(v.thumbBig), tries: 1);
-      if (r.statusCode != 200) r = await web.send('GET', Uri.parse(v.thumb), tries: 1);
-      if (r.statusCode == 200 && turn == _turn)
-        await e.describe(
-          title: rules.title(v),
-          channel: v.channel,
-          picture: v.thumbBig,
-          bytes: r.bodyBytes,
-          live: v.live,
-        );
+      // Mostly the list has loaded it already.
+      final b = await pictures.get(v.thumbBig).catchError((_) => pictures.get(v.thumb));
+      if (turn == _turn)
+        await e.describe(title: rules.title(v), channel: v.channel, picture: v.thumbBig, bytes: b, live: v.live);
     } on Object {
       // Without a picture then.
     }

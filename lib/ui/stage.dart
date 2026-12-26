@@ -15,6 +15,7 @@ import '../youtube/models.dart';
 import 'app.dart';
 import 'bits.dart';
 import 'brand.dart';
+import 'glow.dart';
 import 'sheets.dart';
 
 /// What a finger is doing on the video.
@@ -134,6 +135,17 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
     if (s.isEmpty || b.isEmpty) return 1;
     final fit = min(b.width / s.width, b.height / s.height), cover = max(b.width / s.width, b.height / s.height);
     return cover / fit;
+  }
+
+  /// The shape of the video. Until it is known, the usual one.
+  double get _shape => ctl.size.isEmpty ? 16 / 9 : ctl.size.aspectRatio;
+
+  /// Room that the video leaves free on the whole screen. The colours of the video float there.
+  bool _glows(BoxConstraints c) {
+    if (!ctl.full || widget.mini || !ctl.set.glow || ctl.listening || (ctl.video?.mine ?? true) || c.biggest.isEmpty) {
+      return false;
+    }
+    return (c.maxWidth / c.maxHeight / _shape - 1).abs() > 0.02;
   }
 
   // Fingers
@@ -454,13 +466,27 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (ctl.stream == null && !v.mine || ctl.loading && ctl.tries == 0)
-                      Pic(v.mine ? null : v.thumbBig, other: v.thumb, fit: BoxFit.contain, empty: const SizedBox()),
+                    LayoutBuilder(
+                      builder: (context, c) => AnimatedSwitcher(
+                        duration: context.yfCalm ? Duration.zero : YfMotion.standard,
+                        layoutBuilder: (now, before) => Stack(fit: StackFit.expand, children: [...before, ?now]),
+                        child: _glows(c) ? const Glow(whole: true) : const SizedBox.expand(),
+                      ),
+                    ),
                     if (e != null)
                       Transform.translate(
                         offset: _pan,
-                        child: Transform.scale(scale: _zoom, child: widget.video),
+                        child: Transform.scale(
+                          scale: _zoom,
+                          // Only as large as the video itself, because a player paints black around it.
+                          child: Center(
+                            child: AspectRatio(aspectRatio: _shape, child: widget.video),
+                          ),
+                        ),
                       ),
+                    // Over the player, which is black until its first picture has come.
+                    if (!v.mine && !ctl.listening && ctl.tries == 0 && (ctl.loading || ctl.size.isEmpty))
+                      Pic(v.thumbBig, other: v.thumb, fit: BoxFit.contain, empty: const SizedBox()),
                     if (ctl.listening && !widget.mini) Listening(playing: ctl.playing),
                     if (!widget.mini) Listener(behavior: HitTestBehavior.opaque, onPointerDown: (_) => _bare = true),
                     if (!widget.mini) ...[
@@ -735,53 +761,57 @@ class _Controls extends StatelessWidget {
           ),
         ),
         Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: ctl.full ? (MediaQuery.sizeOf(context).width < 480 ? 16 : 38) : 22,
-            children: [
-              if (ctl.full || wide)
-                _Round(
-                  PhFill.skipBack,
-                  'The one before',
-                  ctl.before.isEmpty && ctl.at < 5
-                      ? null
-                      : () {
-                          if (!touched()) return;
-                          ctl.previous();
-                        },
-                  size: 44,
-                  icon2: 20,
-                ),
-              _Round(Ph.arrowCounterClockwise, 'Back ${ctl.set.jump} seconds', () {
-                if (!touched()) return;
-                ctl.jump(-ctl.set.jump.toDouble());
-              }),
-              _Round(
-                ctl.playing ? PhFill.pause : PhFill.play,
-                ctl.playing ? 'Pause' : 'Play',
-                () {
+          // On its way between small and large there is a moment with a hair too little room.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: ctl.full ? (MediaQuery.sizeOf(context).width < 480 ? 16 : 38) : 22,
+              children: [
+                if (ctl.full || wide)
+                  _Round(
+                    PhFill.skipBack,
+                    'The one before',
+                    ctl.before.isEmpty && ctl.at < 5
+                        ? null
+                        : () {
+                            if (!touched()) return;
+                            ctl.previous();
+                          },
+                    size: 44,
+                    icon2: 20,
+                  ),
+                _Round(Ph.arrowCounterClockwise, 'Back ${ctl.set.jump} seconds', () {
                   if (!touched()) return;
-                  ctl.toggle();
-                },
-                size: 68,
-                icon2: 30,
-              ),
-              _Round(Ph.arrowClockwise, 'On ${ctl.set.jump} seconds', () {
-                if (!touched()) return;
-                ctl.jump(ctl.set.jump.toDouble());
-              }),
-              if (ctl.full || wide)
+                  ctl.jump(-ctl.set.jump.toDouble());
+                }),
                 _Round(
-                  PhFill.skipForward,
-                  'The next one',
+                  ctl.playing ? PhFill.pause : PhFill.play,
+                  ctl.playing ? 'Pause' : 'Play',
                   () {
                     if (!touched()) return;
-                    if (!ctl.next()) ctl.say('Nothing comes after this.');
+                    ctl.toggle();
                   },
-                  size: 44,
-                  icon2: 20,
+                  size: 68,
+                  icon2: 30,
                 ),
-            ],
+                _Round(Ph.arrowClockwise, 'On ${ctl.set.jump} seconds', () {
+                  if (!touched()) return;
+                  ctl.jump(ctl.set.jump.toDouble());
+                }),
+                if (ctl.full || wide)
+                  _Round(
+                    PhFill.skipForward,
+                    'The next one',
+                    () {
+                      if (!touched()) return;
+                      if (!ctl.next()) ctl.say('Nothing comes after this.');
+                    },
+                    size: 44,
+                    icon2: 20,
+                  ),
+              ],
+            ),
           ),
         ),
       ],

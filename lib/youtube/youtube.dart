@@ -86,6 +86,17 @@ class YouTube {
     return picture(find(j['metadata'], 'avatar'))?.replaceFirst(RegExp(r'=s\d+-'), '=s176-');
   }
 
+  /// Who made a video, and nothing else. Some lists leave that out.
+  Future<Channel?> owner(String id) async => readOwner(
+    await tube.ask(
+      'next',
+      {'videoId': id, 'contentCheckOk': true, 'racyCheckOk': true},
+      query: {
+        'fields': 'contents(twoColumnWatchNextResults(results(results(contents(videoSecondaryInfoRenderer(owner))))))',
+      },
+    ),
+  );
+
   Future<Page> searchMore(String token) async => readPage(await tube.ask('search', {'continuation': token}));
 
   Future<List<String>> suggest(String q) async {

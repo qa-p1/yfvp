@@ -40,7 +40,8 @@ class Backdrop extends StatelessWidget {
             child: ClipRect(
               child: ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(sigmaX: 46, sigmaY: 46, tileMode: TileMode.mirror),
-                child: Pic(url, empty: const SizedBox()),
+                // All of it is blurred away, so a small one is enough.
+                child: Pic(url, empty: const SizedBox(), width: 80),
               ),
             ),
           ),
@@ -261,6 +262,21 @@ class Rail extends StatelessWidget {
   );
 }
 
+/// A strip that goes to both edges of the screen, past the margin of the page it stands on.
+class ToEdge extends StatelessWidget {
+  const ToEdge({super.key, required this.height, required this.child});
+  final double height;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: height * MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.4),
+    child: LayoutBuilder(
+      builder: (_, c) => OverflowBox(maxWidth: c.maxWidth + 40, child: child),
+    ),
+  );
+}
+
 /// A video in a [Rail].
 class RailVideo extends StatelessWidget {
   const RailVideo(this.v, {super.key, this.line, this.width = 172});
@@ -426,48 +442,95 @@ class TextTabs<T> extends StatelessWidget {
   }
 }
 
-/// A Short, upright as it is.
+/// A Short, upright as it is, with its name, how often it was watched, and how far this person got.
 class ShortTile extends StatelessWidget {
-  const ShortTile(this.v, {super.key});
+  const ShortTile(this.v, {super.key, this.onTap});
   final Video v;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => YfPress(
-    onTap: () => context.app.ctl.open(v),
-    onLongPress: () => showVideoMenu(context, v),
-    radius: 14,
-    label: context.app.rules.title(v),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Pic(v.thumbTall, other: v.thumb),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment(0, 0.35),
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00070809), Color(0xB3070809)],
+  Widget build(BuildContext context) {
+    final app = context.app, seen = app.lib.seen[v.id], title = app.rules.title(v);
+    final done = seen?.done ?? false;
+    final facts = [if (v.views != null) views(v.views!), if (v.at != null) ago(v.at!), if (done) 'Watched'].join(', ');
+    return YfPress(
+      onTap: onTap ?? () => app.ctl.open(v),
+      onLongPress: () => showVideoMenu(context, v),
+      radius: 16,
+      label: [title, if (facts.isNotEmpty) facts].join(', '),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            LayoutBuilder(
+              builder: (_, c) => Pic(v.thumbTall, other: v.thumb, width: c.maxWidth),
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0, 0.2, 0.52, 0.8, 1],
+                  colors: [
+                    Color(0x80070809),
+                    Color(0x00070809),
+                    Color(0x00070809),
+                    Color(0xA6070809),
+                    Color(0xE0070809),
+                  ],
+                ),
               ),
             ),
-          ),
-          if (v.views != null)
             Positioned(
-              left: 9,
-              right: 6,
-              bottom: 7,
-              child: Text(
-                '${count(v.views!)} views',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: YfType.small.copyWith(color: Colors.white),
+              left: 11,
+              right: 9,
+              bottom: 11,
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: YfType.strong.copyWith(fontSize: 14, height: 1.25, color: Colors.white),
+                    ),
+                    if (facts.isNotEmpty)
+                      Text(
+                        facts,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: YfType.small.copyWith(color: const Color(0xD9FFFFFF)),
+                      ),
+                  ],
+                ),
               ),
             ),
-        ],
+            Positioned(
+              top: 0,
+              right: 0,
+              child: YfIconButton(
+                icon: Ph.dotsThree,
+                label: 'More for this video',
+                iconColor: Colors.white,
+                onTap: () => showVideoMenu(context, v),
+              ),
+            ),
+            if (seen != null && (done || seen.part > 0.01))
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: FractionallySizedBox(
+                  widthFactor: (done ? 1.0 : seen.part).clamp(0.02, 1),
+                  child: Container(height: 4, color: Colors.white),
+                ),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Swipe it to the left, and it goes.

@@ -74,7 +74,7 @@ class _SignInPageState extends State<SignInPage> {
       final have = app.lib.follows.map((c) => c.id).toSet();
       app.lib.follows.addAll(l.where((c) => have.add(c.id)));
       app.lib.save();
-      app.ctl.say('${l.length} channels are here.');
+      app.ctl.say(l.length == 1 ? '1 channel is here.' : '${l.length} channels are here.');
     } on Failure catch (e) {
       app.ctl.say(e.say);
     }
@@ -216,10 +216,7 @@ class _SignInPageState extends State<SignInPage> {
                 onPage: true,
                 onTap: () async {
                   await app.account.leave();
-                  app.feeds.lists[FeedKind.mine]!
-                    ..videos = []
-                    ..next = null
-                    ..at = null;
+                  app.feeds.leave();
                   app.accountChanged.value++;
                   app.ctl.say('Signed out. The key is gone, here and at Google.');
                 },

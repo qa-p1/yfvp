@@ -80,6 +80,7 @@ class App {
     }
     feeds = Feeds(yt, account, lib, store);
     faces = Faces(yt, lib, store);
+    rules.owner = faces.owner;
     pictures = Pictures(this.web, Directory(p.join(cache.path, 'pictures')));
     ctl = Ctl(
       yt: yt,
@@ -87,6 +88,7 @@ class App {
       lib: lib,
       rules: rules,
       web: this.web,
+      pictures: pictures,
       hls: hls,
       saver: saver,
       account: account,
@@ -190,6 +192,7 @@ class App {
     await account.leave();
     await lib.erase();
     feeds.forget();
+    faces.forget();
     resolver.forget();
     tube.forgetVisitor();
     for (final d in [saver.dir, pictures.dir]) {

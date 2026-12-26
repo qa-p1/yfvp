@@ -21,6 +21,9 @@ class Rules {
   Rules(this.lib);
   final Library lib;
 
+  /// Who made a video whose list did not say so, when that is known by now.
+  String? Function(Video v)? owner;
+
   Hidden? why(Video v, {bool inChannel = false}) {
     final s = lib.settings;
     if (v.mine) return null;
@@ -29,8 +32,9 @@ class Rules {
     if (s.noLive && v.live) return Hidden.live;
     if (_word(v.title) || (!inChannel && _word(v.channel))) return Hidden.word;
     if (inChannel) return null;
-    if (v.channelId != null && lib.blocked.any((c) => c.id == v.channelId)) return Hidden.channel;
-    if (s.noAi && v.channelId != null && lib.aiChannels.contains(v.channelId)) return Hidden.ai;
+    final by = v.channelId ?? owner?.call(v);
+    if (by != null && lib.blocked.any((c) => c.id == by)) return Hidden.channel;
+    if (s.noAi && by != null && lib.aiChannels.contains(by)) return Hidden.ai;
     if (s.noWatched && (lib.seen[v.id]?.done ?? false)) return Hidden.watched;
     return null;
   }

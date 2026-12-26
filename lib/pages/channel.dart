@@ -18,9 +18,12 @@ import 'playlist.dart';
 import 'watch.dart';
 
 class ChannelPage extends StatefulWidget {
-  const ChannelPage({super.key, required this.id, this.name, this.avatar});
+  const ChannelPage({super.key, required this.id, this.name, this.avatar, this.of});
+
+  /// Empty when only a video of the channel is known. Then [of] tells who made it.
   final String id;
   final String? name, avatar;
+  final Video? of;
   @override
   State<ChannelPage> createState() => _ChannelPageState();
 }
@@ -79,9 +82,14 @@ class _ChannelPageState extends State<ChannelPage> {
     s.asked = true;
     return _run(s, () async {
       final app = context.app;
-      final r = await app.yt.channel(widget.id, tab: tab);
+      if (_c.id.isEmpty && widget.of != null) {
+        final c = await app.faces.find(widget.of!);
+        if (!mounted) return;
+        setState(() => _c = c);
+      }
+      final r = await app.yt.channel(_c.id, tab: tab);
       _c = r.channel;
-      app.faces.learn(widget.id, r.channel.avatar);
+      app.faces.learn(_c.id, _c.avatar, sure: true);
       s
         ..sorts = r.sorts
         ..sort = r.sorts.keys.firstOrNull ?? ''
@@ -217,16 +225,21 @@ class _ChannelPageState extends State<ChannelPage> {
                             itemBuilder: (_, i) => ListCard(lists[i], inChannel: true),
                             separatorBuilder: (_, _) => const SizedBox(height: 14),
                           )
-                        else if (_tab == ChannelTab.shorts)
+                        else if (_tab == ChannelTab.shorts && (s.items.isNotEmpty || s.busy))
                           SliverGrid.builder(
                             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: 150,
-                              crossAxisSpacing: 8,
-                              mainAxisSpacing: 8,
-                              childAspectRatio: 9 / 15,
+                              maxCrossAxisExtent: 210,
+                              crossAxisSpacing: 10,
+                              mainAxisSpacing: 10,
+                              childAspectRatio: 0.62,
                             ),
-                            itemCount: videos.length,
-                            itemBuilder: (_, i) => ShortTile(videos[i]),
+                            // Empty places stand there until they have come.
+                            itemCount: s.items.isEmpty ? 6 : videos.length,
+                            itemBuilder: (_, i) => s.items.isEmpty
+                                ? DecoratedBox(
+                                    decoration: BoxDecoration(color: p.line, borderRadius: BorderRadius.circular(16)),
+                                  )
+                                : ShortTile(videos[i]),
                           )
                         else if (wide)
                           VideoGrid(count: videos.length, builder: (_, i) => VideoCard(videos[i], inChannel: true))
@@ -240,7 +253,11 @@ class _ChannelPageState extends State<ChannelPage> {
                           child: s.failure != null
                               ? TroubleCard(s.failure!, again: s.items.isEmpty ? _load : () => _more(s.next!))
                               : s.busy || !s.asked
-                              ? const Waiting()
+                              ? s.items.isNotEmpty
+                                    ? const Waiting()
+                                    : _tab == ChannelTab.shorts
+                                    ? const SizedBox()
+                                    : Holes(rows: !wide, count: wide ? 2 : 5)
                               : s.items.isEmpty
                               ? YfEmpty(
                                   icon: Ph.filmStrip,
@@ -272,10 +289,10 @@ class _ChannelPageState extends State<ChannelPage> {
   }
 
   Widget _top(BuildContext context) {
-    final p = context.yf, lib = context.app.lib, on = lib.isFollowing(widget.id);
+    final p = context.yf, lib = context.app.lib, on = lib.isFollowing(_c.id), known = _c.id.isNotEmpty;
     final facts = [
-      if (_c.followers != null) '${count(_c.followers!)} followers',
-      if (_c.videos != null) '${count(_c.videos!)} videos',
+      if (_c.followers != null) many(_c.followers!, 'follower'),
+      if (_c.videos != null) many(_c.videos!, 'video'),
     ].join(', ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,9 +303,13 @@ class _ChannelPageState extends State<ChannelPage> {
             YfIconButton(
               icon: Ph.magnifyingGlass,
               label: 'Search in this channel',
-              onTap: () => openPage(context, ChannelSearch(_c)),
+              onTap: known ? () => openPage(context, ChannelSearch(_c)) : null,
             ),
-            YfIconButton(icon: Ph.dotsThree, label: 'More for this channel', onTap: () => showChannelMenu(context, _c)),
+            YfIconButton(
+              icon: Ph.dotsThree,
+              label: 'More for this channel',
+              onTap: known ? () => showChannelMenu(context, _c) : null,
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -302,7 +323,7 @@ class _ChannelPageState extends State<ChannelPage> {
         Row(
           spacing: 16,
           children: [
-            Avatar(name: _c.name, url: _c.avatar, id: widget.id, size: 76),
+            Avatar(name: _c.name, url: _c.avatar, id: _c.id, of: widget.of, size: 76),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -351,13 +372,13 @@ class _ChannelPageState extends State<ChannelPage> {
             Expanded(child: FollowButton(_c, on: on, expand: true)),
             if (on)
               YfIconButton(
-                icon: lib.groups.any((g) => g.channels.contains(widget.id)) ? PhFill.folder : Ph.folderPlus,
+                icon: lib.groups.any((g) => g.channels.contains(_c.id)) ? PhFill.folder : Ph.folderPlus,
                 label: 'Groups',
                 size: YfSize.quiet,
                 filled: true,
                 color: p.surface,
                 iconColor: p.ink,
-                onTap: () => showGroups(context, widget.id),
+                onTap: () => showGroups(context, _c.id),
               ),
           ],
         ),
@@ -390,7 +411,7 @@ class _ChannelPageState extends State<ChannelPage> {
               ),
             ),
           const Spacer(),
-          if (videos.length > 1 && _tab != ChannelTab.shorts)
+          if (videos.length > 1)
             YfPress(
               onTap: () {
                 final app = context.app;
@@ -484,7 +505,9 @@ class _ChannelSearchState extends State<ChannelSearch> {
         child: _failure != null
             ? TroubleCard(_failure!, again: () => _go(_asked))
             : _busy
-            ? const Waiting()
+            ? _items.isEmpty
+                  ? const Holes(rows: true, count: 5)
+                  : const Waiting()
             : _asked.isNotEmpty && _items.isEmpty
             ? const YfEmpty(icon: Ph.magnifyingGlass, title: 'Nothing is called that.', detail: 'Try fewer words.')
             : const SizedBox(),

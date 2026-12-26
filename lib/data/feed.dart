@@ -18,6 +18,12 @@ class FeedList {
   bool loading = false;
   Failure? failure;
 
+  /// The names of the rows YouTube put the videos in, and which stood there.
+  final shelves = <String, Set<String>>{};
+
+  /// Newer videos that came while somebody was reading the list. They wait until they are wanted.
+  void Function()? waiting;
+
   bool get old => at == null || DateTime.now().difference(at!).inMinutes > 15;
 }
 
@@ -28,6 +34,16 @@ class Feeds extends ChangeNotifier {
     final m = asMap(store.read('feed'));
     final f = lists[FeedKind.following]!;
     f.videos = asList(m?['videos']).map(Video.fromJson).nonNulls.toList();
+    if (asMap(store.read('mine')) case final m?) {
+      final at = asInt(m['at']);
+      final f = lists[FeedKind.mine]!
+        ..videos = asList(m['videos']).map(Video.fromJson).nonNulls.toList()
+        ..next = asStr(m['next'])
+        ..at = at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
+      for (final e in (asMap(m['shelves']) ?? const {}).entries) {
+        f.shelves[e.key] = asList(e.value).whereType<String>().toSet();
+      }
+    }
   }
 
   final YouTube yt;
@@ -48,24 +64,64 @@ class Feeds extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> load(FeedKind k, {bool fresh = false}) async {
+  /// The first videos of the signed-in feed. They are kept, so the next start shows them at once.
+  void put(FeedKind k, Page p) {
+    final f = lists[k]!
+      ..videos = p.videos
+      ..next = p.next
+      ..at = DateTime.now()
+      ..shelves.clear();
+    _name(f, p);
+    if (k == FeedKind.mine) {
+      final m = {
+        'at': f.at!.millisecondsSinceEpoch,
+        'next': ?f.next,
+        'shelves': {for (final e in f.shelves.entries) e.key: e.value.toList()},
+        'videos': [for (final v in f.videos) v.toJson()],
+      };
+      store.write('mine', () => m);
+    }
+    notifyListeners();
+  }
+
+  static void _name(FeedList f, Page p) {
+    for (final s in p.shelves) {
+      if (s.title.isNotEmpty) (f.shelves[s.title] ??= {}).addAll(s.videos.map((v) => v.id));
+    }
+  }
+
+  /// Shows what was waiting.
+  void take(FeedKind k) {
+    final f = lists[k]!, now = f.waiting;
+    if (now == null) return;
+    f.waiting = null;
+    now();
+    notifyListeners();
+  }
+
+  /// With [reading], nothing moves under the finger: what is new waits then.
+  Future<void> load(FeedKind k, {bool fresh = false, bool Function()? reading}) async {
     final f = lists[k]!;
     if (f.loading || (!fresh && !f.old)) return;
     f
       ..loading = true
-      ..failure = null;
+      ..failure = null
+      ..waiting = null;
     notifyListeners();
     try {
+      final void Function() now;
       switch (k) {
         case FeedKind.following:
-          await _following(f);
+          final l = await _following(f);
+          now = () => f.videos = l;
         case FeedKind.mine:
           final p = await account.home();
-          f
-            ..videos = p.videos
-            ..next = p.next;
+          // Somebody signed out while it was on its way.
+          now = account.signedIn ? () => put(k, p) : () {};
       }
       f.at = DateTime.now();
+      final wait = !fresh && f.videos.isNotEmpty && (reading?.call() ?? false);
+      wait ? f.waiting = now : now();
     } on Failure catch (e) {
       f.failure = e;
     } on Object catch (e) {
@@ -87,6 +143,7 @@ class Feeds extends ChangeNotifier {
       f
         ..videos.addAll(p.videos.where((v) => have.add(v.id)))
         ..next = p.next;
+      _name(f, p);
     } on Failure catch (e) {
       f.failure = e;
     } on Object catch (e) {
@@ -97,7 +154,7 @@ class Feeds extends ChangeNotifier {
   }
 
   /// Asks each channel for its newest videos, eight at a time, with the smallest question there is.
-  Future<void> _following(FeedList f) async {
+  Future<List<Video>> _following(FeedList f) async {
     final all = List.of(lib.follows);
     progress = (0, all.length);
     final byId = {for (final v in f.videos) v.id: v};
@@ -132,24 +189,34 @@ class Feeds extends ChangeNotifier {
     for (final v in f.videos) {
       if (ids.contains(v.channelId)) found.putIfAbsent(v.id, () => v);
     }
-    f.videos = found.values.toList()..sort((a, b) => (b.at ?? DateTime(2000)).compareTo(a.at ?? DateTime(2000)));
-    if (f.videos.length > 600) f.videos = f.videos.sublist(0, 600);
+    var l = found.values.toList()..sort((a, b) => (b.at ?? DateTime(2000)).compareTo(a.at ?? DateTime(2000)));
+    if (l.length > 600) l = l.sublist(0, 600);
     store.write(
       'feed',
       () => {
-        'videos': [for (final v in f.videos) v.toJson()],
+        'videos': [for (final v in l) v.toJson()],
       },
     );
+    return l;
+  }
+
+  static void _empty(FeedList f) => f
+    ..videos = []
+    ..next = null
+    ..at = null
+    ..failure = null
+    ..waiting = null
+    ..shelves.clear();
+
+  /// Somebody signed out. Their feed goes with them, also from the device.
+  void leave() {
+    _empty(lists[FeedKind.mine]!);
+    store.write('mine', () => null);
+    notifyListeners();
   }
 
   void forget() {
-    for (final f in lists.values) {
-      f
-        ..videos = []
-        ..next = null
-        ..at = null
-        ..failure = null;
-    }
+    lists.values.forEach(_empty);
     notifyListeners();
   }
 }

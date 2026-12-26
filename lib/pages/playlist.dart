@@ -67,7 +67,7 @@ class ListCard extends StatelessWidget {
                 Text(
                   [
                     if (l.channel.isNotEmpty && !inChannel) l.channel,
-                    if (l.count != null) '${l.count} videos',
+                    if (l.count != null) many(l.count!, 'video'),
                   ].join(', '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -227,7 +227,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
               child: _failure != null
                   ? TroubleCard(_failure!, again: _load)
                   : _busy
-                  ? const Waiting()
+                  ? v.isEmpty
+                        ? const Holes(rows: true, count: 5)
+                        : const Waiting()
                   : v.isEmpty
                   ? const YfEmpty(
                       icon: Ph.playlist,

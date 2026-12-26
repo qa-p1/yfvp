@@ -228,11 +228,30 @@ Video? _shortLockup(J m) {
       asStr(asMap(find(m['onTap'], 'reelWatchEndpoint'))?['videoId']);
   final title = textOf(dig(m, ['overlayMetadata', 'primaryText']));
   if (id == null || title == null) return null;
-  return Video(
+  // The number of views moves around: under the title in rows, before that alone, and always in what is read aloud.
+  final aloud = RegExp(
+    r'([\d.,]+(?:\s*(?:thousand|million|billion))?|no) views?\b',
+    caseSensitive: false,
+  ).allMatches(asStr(m['accessibilityText']) ?? '').lastOrNull?[0];
+  final views = [
+    for (final p in findAll(m['overlayMetadata'], 'metadataParts').expand(asList)) textOf(asMap(p)?['text']),
+    textOf(dig(m, ['overlayMetadata', 'secondaryText'])),
+    aloud,
+  ].nonNulls.where((t) => t.contains('view')).map(readCount).nonNulls.firstOrNull;
+  final tall = asStr(asMap(asList(asMap(find(m['thumbnailViewModel'], 'image'))?['sources']).firstOrNull)?['url']);
+  return Video(id: id, title: title, views: views, short: true, tall: tall);
+}
+
+/// Who made a video, out of the answer to a question for nothing else.
+Channel? readOwner(Object? answer) {
+  final o = asMap(find(answer, 'videoOwnerRenderer'));
+  final id = _channelId(o?['navigationEndpoint']) ?? _channelId(o), name = textOf(o?['title']);
+  if (id == null) return null;
+  return Channel(
     id: id,
-    title: title,
-    views: readCount(textOf(dig(m, ['overlayMetadata', 'secondaryText']))),
-    short: true,
+    name: name ?? '',
+    avatar: picture(o?['thumbnail']) ?? picture(find(find(o, 'avatar'), 'image')),
+    followers: readCount(textOf(o?['subscriberCountText'])),
   );
 }
 
@@ -262,6 +281,12 @@ ListInfo? _playlist(J m) {
     picture: asStr(find(m, 'videoId')),
   );
 }
+
+/// Pictures of channels have an address of their own, wherever they stand.
+String? _face(Object? o) => findAll(
+  o,
+  'url',
+).whereType<String>().where((u) => RegExp(r'//yt\d\.(ggpht|googleusercontent)\.com/').hasMatch(u)).firstOrNull;
 
 /// The television's kind of card. It is what the signed-in feed is made of.
 Object? readTile(J m, {DateTime? now}) {
@@ -303,7 +328,7 @@ Object? readTile(J m, {DateTime? now}) {
     title: title,
     channel: who ?? '',
     channelId: _channelId(m['onLongPressCommand']) ?? _channelId(m['menu']),
-    avatar: picture(find(m['onLongPressCommand'], 'avatar')),
+    avatar: picture(find(m['onLongPressCommand'], 'avatar')) ?? _face(m['onLongPressCommand']),
     seconds: readClock(textOf(overlay?['text'])),
     views: flat.where((t) => RegExp(r'(views?|watching)$').hasMatch(t.trim())).map(readCount).firstOrNull,
     at: flat.map((t) => readAgo(t, now: now)).nonNulls.firstOrNull,

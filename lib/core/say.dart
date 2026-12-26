@@ -32,6 +32,11 @@ int? readCount(String? s) {
   return n == null ? null : (n * by).round();
 }
 
+/// `1 video`, `16K videos`.
+String many(int n, String one) => '${count(n)} $one${n == 1 ? '' : 's'}';
+
+String views(int n) => many(n, 'view');
+
 String count(int n) {
   String cut(double v, String unit) => '${v >= 100 ? v.floor() : (v * 10).floor() / 10}$unit'.replaceFirst('.0', '');
   if (n >= 1000000000) return cut(n / 1e9, 'B');

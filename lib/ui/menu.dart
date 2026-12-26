@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:yf_kit/yf_kit.dart';
 
+import '../core/failure.dart';
 import '../core/say.dart';
 import '../pages/channel.dart';
 import '../pages/filters.dart' show NewGroup;
@@ -13,12 +14,18 @@ import 'bits.dart';
 import 'download.dart';
 import 'sheets.dart';
 
-void openChannel(BuildContext context, String id, {String? name, String? avatar}) {
+/// The channel of a video. The page opens at once, also when the list did not say which channel it is.
+void openChannelOf(BuildContext context, Video v) {
+  final faces = context.app.faces;
+  openChannel(context, faces.owner(v) ?? '', name: v.channel, avatar: faces.face(v), of: v);
+}
+
+void openChannel(BuildContext context, String id, {String? name, String? avatar, Video? of}) {
   final app = context.app;
   app.ctl.show(false);
   app.nav.currentState?.push(
     MaterialPageRoute<void>(
-      builder: (_) => ChannelPage(id: id, name: name, avatar: avatar),
+      builder: (_) => ChannelPage(id: id, name: name, avatar: avatar, of: of),
     ),
   );
 }
@@ -53,7 +60,6 @@ Future<void> showVideoMenu(BuildContext context, Video v) {
         if (said != null) app.ctl.say(said);
       }
 
-      final channel = Channel(id: v.channelId ?? '', name: v.channel, avatar: v.avatar);
       final saved = lib.saved[v.id]?.done ?? false;
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -111,28 +117,31 @@ Future<void> showVideoMenu(BuildContext context, Video v) {
               ),
             if (!v.mine) YfRow(icon: Ph.shareNetwork, title: 'Share', onTap: () => go(() => shareVideo(context, v))),
           ]),
-          if (v.channelId != null)
+          if (!v.mine && v.channel.isNotEmpty)
             YfCard.rows([
               YfRow(
                 icon: Ph.user,
                 title: v.channel,
                 detail: 'Everything from this channel',
-                onTap: () => go(() => openChannel(context, v.channelId!, name: v.channel, avatar: v.avatar)),
+                onTap: () => go(() => openChannelOf(context, v)),
               ),
-              YfRow(
-                icon: Ph.eyeSlash,
-                title: 'Never show this channel',
-                onTap: () {
-                  Navigator.pop(sheet);
-                  lib.block(channel, true);
-                  app.ctl.say('${v.channel} is gone.', action: 'Undo', run: () => lib.block(channel, false));
-                },
-              ),
+              YfRow(icon: Ph.eyeSlash, title: 'Never show this channel', onTap: () => go(() => hideChannelOf(app, v))),
             ]),
         ],
       );
     },
   );
+}
+
+/// Never again anything from the channel of this video.
+Future<void> hideChannelOf(App app, Video v) async {
+  try {
+    final c = await app.faces.find(v);
+    app.lib.block(c, true);
+    app.ctl.say('${c.name} is gone.', action: 'Undo', run: () => app.lib.block(c, false));
+  } on Failure catch (e) {
+    app.ctl.say(e.say);
+  }
 }
 
 Future<void> showPlaylists(BuildContext context, Video v) {
@@ -153,7 +162,7 @@ Future<void> showPlaylists(BuildContext context, Video v) {
                 YfSwitchRow(
                   icon: Ph.playlist,
                   title: l.name,
-                  detail: '${l.videos.length} videos',
+                  detail: many(l.videos.length, 'video'),
                   value: l.videos.any((x) => x.id == v.id),
                   onChanged: (on) => lib.inList(l, v, on),
                 ),
@@ -297,7 +306,7 @@ Future<void> showGroups(BuildContext context, String id) {
                 YfSwitchRow(
                   icon: Ph.folder,
                   title: g.name,
-                  detail: '${g.channels.length} channels',
+                  detail: many(g.channels.length, 'channel'),
                   value: g.channels.contains(id),
                   onChanged: (on) {
                     on ? g.channels.add(id) : g.channels.remove(id);

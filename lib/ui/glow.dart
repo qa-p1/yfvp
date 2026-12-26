@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -9,8 +10,13 @@ import 'brand.dart';
 
 /// The colours of the video, blurred over the whole page and fading out on the way down. They follow the video: the picture
 /// comes from the small preview pictures that are there for the timeline anyway, so nothing more is loaded for it.
+///
+/// On the whole screen it stands behind the video, in the room that the video leaves free.
 class Glow extends StatefulWidget {
-  const Glow({super.key});
+  const Glow({super.key, this.whole = false});
+
+  /// Behind the whole screen, not behind the page. Each of the two rests while the other one is seen.
+  final bool whole;
 
   static final _themes = {
     for (final b in Brightness.values)
@@ -53,16 +59,28 @@ class _GlowState extends State<Glow> with SingleTickerProviderStateMixin {
   String? _first, _lost;
   bool _busy = false;
   Listenable? _at;
+  Timer? _soon;
 
   @override
   void initState() {
     super.initState();
+    // On an iPhone the picture still flies while the screen turns, and what stands behind it is not seen yet.
+    if (widget.whole) {
+      _soon = Timer(const Duration(milliseconds: 500), _begin);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _begin());
+    }
+  }
+
+  void _begin() {
+    if (!mounted) return;
     ctl.addListener(_look);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _look());
+    _look();
   }
 
   @override
   void dispose() {
+    _soon?.cancel();
     ctl.removeListener(_look);
     _at?.removeListener(_look);
     _fade.dispose();
@@ -80,7 +98,7 @@ class _GlowState extends State<Glow> with SingleTickerProviderStateMixin {
       (_at = at)?.addListener(_look);
     }
     final v = ctl.video;
-    if (v == null || v.mine || _busy || _fade.isAnimating || !ctl.shown || ctl.full) return;
+    if (v == null || v.mine || _busy || _fade.isAnimating || !ctl.shown || ctl.full != widget.whole) return;
     // The picture of the video is there at once. The small ones from inside the video take over when they have come.
     final b = v.live || _of == null || _lost == v.id || _first != v.id ? null : ctl.stream?.storyboard;
     final f = b?.at(ctl.at);
@@ -152,16 +170,19 @@ class _GlowState extends State<Glow> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => IgnorePointer(
     child: RepaintBoundary(
-      child: CustomPaint(painter: _GlowPainter(_old, _now, _fade, context.yf.isDark), child: const SizedBox.expand()),
+      child: CustomPaint(
+        painter: _GlowPainter(_old, _now, _fade, dark: context.yf.isDark, whole: widget.whole),
+        child: const SizedBox.expand(),
+      ),
     ),
   );
 }
 
 class _GlowPainter extends CustomPainter {
-  _GlowPainter(this.old, this.now, this.t, this.dark) : super(repaint: t);
+  _GlowPainter(this.old, this.now, this.t, {required this.dark, required this.whole}) : super(repaint: t);
   final ui.Image? old, now;
   final Animation<double> t;
-  final bool dark;
+  final bool dark, whole;
 
   /// More colour, and never so light or so dark that the words on top can't be read: even a white picture stays dim in the
   /// dark look, and even a black one stays light in the light look.
@@ -176,7 +197,22 @@ class _GlowPainter extends CustomPainter {
     ]);
   }
 
-  static final _light = _tame(2.1, 0.36, 160), _dark = _tame(1.8, 0.46, 0);
+  static const _down = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    stops: [0, 0.34, 0.62, 0.84, 1],
+    colors: [Color(0xFFFFFFFF), Color(0xF2FFFFFF), Color(0x99FFFFFF), Color(0x38FFFFFF), Color(0x00FFFFFF)],
+  );
+
+  /// Brightest beside the video, and darker towards the edges of the screen, as if the light came from the video.
+  static LinearGradient _out(Size s) => LinearGradient(
+    begin: s.width > s.height ? Alignment.centerLeft : Alignment.topCenter,
+    end: s.width > s.height ? Alignment.centerRight : Alignment.bottomCenter,
+    stops: const [0, 0.2, 0.8, 1],
+    colors: const [Color(0x66FFFFFF), Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x66FFFFFF)],
+  );
+
+  static final _light = _tame(2.1, 0.36, 160), _dark = _tame(1.8, 0.46, 0), _bright = _tame(1.6, 0.8, 0);
 
   @override
   void paint(Canvas c, Size s) {
@@ -194,7 +230,12 @@ class _GlowPainter extends CustomPainter {
       all,
       Paint()
         ..color = const Color.fromRGBO(0, 0, 0, 0.92)
-        ..colorFilter = dark ? _dark : _light,
+        // No words stand on it beside the video, so there it may shine.
+        ..colorFilter = whole
+            ? _bright
+            : dark
+            ? _dark
+            : _light,
     );
     final v = Curves.easeInOut.transform(t.value);
     if (old != null && v < 1) put(old!, 1);
@@ -204,12 +245,7 @@ class _GlowPainter extends CustomPainter {
         all,
         Paint()
           ..blendMode = BlendMode.dstIn
-          ..shader = const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: [0, 0.34, 0.62, 0.84, 1],
-            colors: [Color(0xFFFFFFFF), Color(0xF2FFFFFF), Color(0x99FFFFFF), Color(0x38FFFFFF), Color(0x00FFFFFF)],
-          ).createShader(all),
+          ..shader = (whole ? _out(s) : _down).createShader(all),
       )
       ..restore();
   }

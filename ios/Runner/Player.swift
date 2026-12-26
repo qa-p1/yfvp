@@ -490,7 +490,7 @@ final class Turner {
   /// Only size, place and turn change, never the shape: that is what stays smooth for a video.
   private func put(_ r: CGRect, turned: CGFloat = 0) {
     let own = surface.playerLayer.videoGravity == .resizeAspectFill ? CGRect(origin: .zero, size: surface.bounds.size) : shape(in: surface.bounds.size)
-    let k = max(0.05, r.width / max(1, own.width))
+    let k = max(0.05, min(r.width / max(1, own.width), r.height / max(1, own.height)))
     surface.center = CGPoint(x: r.midX, y: r.midY)
     surface.transform = CGAffineTransform(rotationAngle: turned).scaledBy(x: k, y: k)
   }

@@ -272,7 +272,9 @@ class _SearchPageState extends State<SearchPage> {
                               child: _failure != null
                                   ? TroubleCard(_failure!, again: () => _go(_asked))
                                   : _busy
-                                  ? const Waiting()
+                                  ? _items.isEmpty
+                                        ? const Holes()
+                                        : const Waiting()
                                   : _items.isEmpty
                                   ? const YfEmpty(
                                       icon: Ph.magnifyingGlass,
