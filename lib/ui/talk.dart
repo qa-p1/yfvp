@@ -83,7 +83,8 @@ class _TalkListState extends State<TalkList> {
 
   Widget _comment(BuildContext context, Comment c, {bool reply = false}) {
     final p = context.yf;
-    final r = _talk.replies[c.id];
+    // A reply has no replies of its own, whatever YouTube sends.
+    final r = reply ? null : _talk.replies[c.id];
     return Padding(
       padding: EdgeInsets.only(bottom: 16, left: reply ? 44 : 0),
       child: Row(
@@ -123,7 +124,7 @@ class _TalkListState extends State<TalkList> {
                       Text(c.likes!, style: YfType.numberSmall.copyWith(color: p.inkSoft)),
                       const SizedBox(width: 8),
                     ],
-                    if (c.repliesToken != null)
+                    if (c.repliesToken != null && !reply)
                       TextLink(
                         r?.open ?? false ? 'Hide the replies' : '${c.replies} ${c.replies == 1 ? 'reply' : 'replies'}',
                         onTap: () => _talk.answers(c),

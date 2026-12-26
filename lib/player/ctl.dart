@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -22,6 +23,7 @@ import '../youtube/resolver.dart';
 import '../youtube/youtube.dart';
 import 'engine.dart';
 import '../data/saver.dart';
+import 'feed.dart';
 import 'hls.dart';
 
 /// A short note over the video: "Skipped the intro", with a way back.
@@ -120,21 +122,35 @@ class Ctl extends ChangeNotifier {
   bool _stay = false;
 
   final before = <Video>[];
-  Timer? _noteTimer, _clock, _net;
+  Timer? _noteTimer, _clock;
 
   /// Where this video begins, for as long as the player still holds the one before it.
   double _start = 0;
   bool _there = false;
 
-  /// The person wants it to play. A player that broke does not know that any more.
+  /// The person wants it to play. A player that broke, or that is still opening, does not know that.
   bool _wanted = true;
 
-  /// What broke while it was still opening.
-  String? _late;
   String? _limitSaid;
   final _skipped = <Part>{};
   int _turn = 0;
   int _sinceSave = 0;
+
+  /// Where the player should have begun, until it has, and for how many seconds it has not.
+  double? _from;
+
+  /// Where a person went while it was still being opened.
+  double? _jump;
+
+  /// What the player had against the video while it was still being opened.
+  String? _early;
+  int _still = 0;
+
+  /// Seconds that it has been waiting for more in the middle, that it has played well since, and that it has been offline.
+  int _hung = 0, _well = 0, _dark = 0;
+
+  /// This video has already played, so it is the way to it that is slow, not the video that is broken.
+  bool _knownGood = false;
   double _lastTold = 0;
   bool _calledIt = false;
   DateTime? _started;
@@ -216,19 +232,20 @@ class Ctl extends ChangeNotifier {
     _there = false;
     _size = Size.zero;
     _wanted = true;
-    _late = null;
     _stay = false;
     coming.value = null;
-    _net?.cancel();
     repeat = false;
     from = to = null;
     holding = null;
     held = false;
     quality = null;
     tries = 0;
+    _jump = null;
     offer.value = null;
     _skipped.clear();
     _calledIt = false;
+    _hung = _well = _dark = 0;
+    _knownGood = false;
     shown = show || shown;
     loading = true;
     speed = (set.perChannel ? lib.habits[v.channelId]?.speed : null) ?? set.speed;
@@ -256,6 +273,7 @@ class Ctl extends ChangeNotifier {
       old?.waiting.removeListener(_changed);
       old?.sideways.removeListener(_changed);
       old?.small.removeListener(_changed);
+      old?.fastest.removeListener(_capped);
       unawaited(old?.close());
       engine = want;
       want.at.addListener(_tick);
@@ -264,6 +282,7 @@ class Ctl extends ChangeNotifier {
       want.waiting.addListener(_changed);
       want.sideways.addListener(_changed);
       want.small.addListener(_changed);
+      want.fastest.addListener(_capped);
       want.onEnd = _ended;
       want.onError = _broke;
       want.onAsk = _asked;
@@ -274,7 +293,8 @@ class Ctl extends ChangeNotifier {
   }
 
   void _changed() {
-    if (playing) _wanted = true;
+    // While it opens, the player begins as it was told. That is nobody's wish.
+    if (playing && !loading) _wanted = true;
     if (_there && !(engine?.size.value.isEmpty ?? true)) _size = engine!.size.value;
     notifyListeners();
   }
@@ -300,7 +320,14 @@ class Ctl extends ChangeNotifier {
         } else if (e.wantsOne) {
           final u = await hls.open(saved.picture, saved.sound!);
           if (u == null) throw const Failure('The saved file is damaged. Delete it and save it again.');
-          src = Source(url: '$u', start: start, rate: speed, play: play);
+          final p = saved.picture?.url, a = saved.sound!.url;
+          src = Source(
+            url: '$u',
+            start: start,
+            rate: speed,
+            play: play,
+            files: p == null ? null : () async => (picture: p, sound: a),
+          );
         } else {
           src = Source(
             url: (saved.picture ?? saved.sound!).url,
@@ -311,62 +338,66 @@ class Ctl extends ChangeNotifier {
           );
         }
       } else {
-        final st = await resolver.resolve(v.id);
-        if (turn != _turn) return;
-        stream = st;
-        if (!st.live) _written = chaptersIn(st.text);
-        video = v = _fuller(v, st.video);
+        Source? found;
+        Stream? spare;
+        for (var n = 0; found == null; n++) {
+          final st = await resolver.resolve(v.id);
+          if (turn != _turn) return;
+          stream = st;
+          if (!st.live) _written = chaptersIn(st.text);
+          video = v = _fuller(v, st.video);
+          if (st.hls != null) spare ??= st;
+          try {
+            found = await _source(st, e, start, play);
+          } on Failure catch (f) {
+            if (turn != _turn) return;
+            if (f.kind == Trouble.offline || st.live || e.wantsOne) rethrow;
+            // YouTube refuses this file to this client. Another one may have it, and at last there is the list of small parts.
+            resolver.refused(st);
+            if (n < 2) continue;
+            if (spare == null) rethrow;
+            stream = spare;
+            found = await _list(spare, start, play);
+          }
+        }
+        src = found;
         lib.renew(v);
-        src = await _source(st, e, start, play);
         unawaited(_captions(turn));
       }
       if (turn != _turn) return;
-      _late = null;
+      _early = null;
       _there = true;
       await e.open(src);
       if (turn != _turn) return;
       await e.listen(listening);
       await e.fill(fill);
       await e.volume(_loud);
+      final to = _jump;
+      _jump = null;
+      if (to != null) await e.seek(to);
+      if (!_wanted) await e.pause();
       if (turn != _turn) return;
       loading = false;
       failure = null;
-      if (_late case final why?) {
-        _late = null;
-        _broke(why);
-        return;
-      }
+      _from = stream == null ? null : to ?? start;
+      final early = _early;
+      _still = 0;
       _started ??= DateTime.now();
       lib.watched(v, start, 0, quiet: false);
       unawaited(_tellSystem(v, turn));
       notifyListeners();
+      if (early != null) _broke(early);
     } on Failure catch (f) {
       if (turn != _turn) return;
       loading = false;
       failure = f;
       notifyListeners();
-      if (f.kind == Trouble.offline) _whenBack(v, turn);
     } on Object catch (x) {
       if (turn != _turn) return;
       loading = false;
       failure = Failure('This video does not want to play.', why: '$x');
       notifyListeners();
     }
-  }
-
-  /// Without internet it looks now and then whether it is there again, and goes on from where it stopped.
-  void _whenBack(Video v, int turn, [int wait = 5]) {
-    _net?.cancel();
-    _net = Timer(Duration(seconds: wait), () async {
-      bool waiting() => turn == _turn && failure?.kind == Trouble.offline && !loading;
-      if (!waiting()) return;
-      try {
-        await resolver.resolve(v.id);
-        if (waiting()) await again(play: _wanted);
-      } on Failure catch (f) {
-        if (waiting() && f.kind == Trouble.offline) _whenBack(v, turn, min(wait * 2, 40));
-      }
-    });
   }
 
   /// What the list already knew and what the player says, put together.
@@ -385,6 +416,14 @@ class Ctl extends ChangeNotifier {
     final wide = (h * 16 / 9).ceil();
     final sound = pickSound(st.formats, codecs: e.wantsOne ? const ['mp4a'] : const ['opus', 'mp4a']);
     final language = sound?.lang ?? '';
+    final picture = pickPicture(st.formats, h, codecs: e.codecs, hdr: set.hdr);
+    final files = st.live || picture == null || sound == null || !picture.mime.contains('mp4')
+        ? null
+        : () async {
+            final v = _feed(st, picture), a = _feed(st, sound);
+            await Future.wait([v.begin(), a.begin()]);
+            return (picture: '${await hls.feed(v)}', sound: '${await hls.feed(a)}');
+          };
     Source one(String url) => Source(
       url: url,
       headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
@@ -395,30 +434,62 @@ class Ctl extends ChangeNotifier {
       width: tall ? h : wide,
       height: tall ? wide : h,
       live: st.live,
+      files: files,
     );
-    final picture = pickPicture(st.formats, h, codecs: e.codecs, hdr: set.hdr);
-    if (st.live) return one(st.hls ?? (throw const Failure('This stream does not want to play.')));
+    if (st.live) {
+      if (st.hls == null) throw const Failure('This stream does not want to play.');
+      return e.wantsOne ? one(st.hls!) : _list(st, 0, play);
+    }
     if (e.wantsOne) {
       // YouTube's own list adapts to the internet, so it is the first choice. A quality chosen by hand is played exactly.
       final exact = quality != null && picture != null && rung(picture.width, picture.height) == quality;
       if (st.hls != null && !exact && tries < 2) return one(st.hls!);
       if (picture != null && sound != null) {
         final u = await hls.open(picture, sound, agent: st.agent);
-        if (u != null) return Source(url: '$u', start: start, rate: speed, play: play);
+        if (u != null) return Source(url: '$u', start: start, rate: speed, play: play, files: files);
       }
       return one(st.hls ?? (throw const Failure('This video does not want to play.')));
     }
-    if (picture != null && sound != null)
-      return Source(
-        url: picture.url,
-        sound: sound.url,
-        headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent},
-        start: start,
-        rate: speed,
-        play: play,
-      );
-    return one(st.hls ?? (throw const Failure('This video does not want to play.')));
+    if (picture != null && sound != null) {
+      if (tries > 1 && st.hls != null) return _list(st, start, play);
+      final v = _feed(st, picture), a = _feed(st, sound);
+      await Future.wait([v.begin(), a.begin()]);
+      return Source(url: '${await hls.feed(v)}', sound: '${await hls.feed(a)}', start: start, rate: speed, play: play);
+    }
+    if (st.hls == null) throw const Failure('This video does not want to play.');
+    return _list(st, start, play);
   }
+
+  /// YouTube's own list of small parts, for a player on a computer or Android. Live streams have nothing else.
+  Future<Source> _list(Stream st, double start, bool play) async {
+    final r = await hls.web.send('GET', Uri.parse(st.hls!), headers: {if (st.agent.isNotEmpty) 'User-Agent': st.agent});
+    if (r.statusCode != 200) throw Failure('YouTube broke it off.', why: 'list ${r.statusCode}');
+    final pick = pickHls(utf8.decode(r.bodyBytes), await _height());
+    Future<String> to(String u, {bool sound = false}) async => '${await hls.relay(u, agent: st.agent, sound: sound)}';
+    return Source(
+      url: await to(pick?.picture ?? st.hls!),
+      sound: pick?.sound == null ? null : await to(pick!.sound!, sound: true),
+      start: st.live ? 0 : start,
+      rate: speed,
+      play: play,
+      live: st.live,
+    );
+  }
+
+  Feed _feed(Stream st, Format f) => Feed(
+    hls.web,
+    f.url,
+    agent: st.agent,
+    size: f.bytes,
+    mime: f.mime,
+    // The same file from the next client. It has to be the very same one, byte for byte: the player is in the middle of it.
+    renew: () async {
+      resolver.refused(st);
+      final again = await resolver.resolve(st.video.id);
+      final same = again.formats.where((x) => x.itag == f.itag && x.bytes == f.bytes && x.lang == f.lang).firstOrNull;
+      return same == null ? null : (url: same.url, agent: again.agent);
+    },
+  );
 
   Future<void> _around(Video v, int turn) async {
     if (v.mine) return;
@@ -597,7 +668,12 @@ class Ctl extends ChangeNotifier {
     }
     offer.value = null;
     if (length - t > _soon) coming.value = null;
-    unawaited(engine?.seek(t, exact: exact));
+    if (loading) {
+      _jump = _start = t;
+      if (_there) engine?.at.value = t;
+    } else {
+      unawaited(engine?.seek(t, exact: exact));
+    }
     notifyListeners();
   }
 
@@ -619,7 +695,7 @@ class Ctl extends ChangeNotifier {
 
   void setSpeed(double s, {bool keep = true}) {
     speed = (s * 100).roundToDouble() / 100;
-    speed = speed.clamp(0.25, 4).toDouble();
+    speed = speed.clamp(0.25, fastest).toDouble();
     unawaited(engine?.rate(now));
     final id = video?.channelId;
     if (keep && set.perChannel && id != null) {
@@ -629,10 +705,26 @@ class Ctl extends ChangeNotifier {
     notifyListeners();
   }
 
+  double get fastest => engine?.fastest.value ?? 4;
+
+  /// The player found out that this video can't go that fast here.
+  void _capped() {
+    final top = fastest;
+    if (now <= top) return;
+    if (holding != null) {
+      holding = top;
+    } else {
+      speed = top;
+    }
+    unawaited(engine?.rate(now));
+    say('This video goes up to ${top.toStringAsFixed(top == top.roundToDouble() ? 0 : 2)}×.');
+    notifyListeners();
+  }
+
   /// A finger rests on the video.
   void hold(double s) {
     if (video?.live ?? true) return;
-    holding = s.clamp(0.25, 4).toDouble();
+    holding = s.clamp(0.25, fastest).toDouble();
     unawaited(engine?.rate(holding!));
     if (!playing) unawaited(engine?.play());
     notifyListeners();
@@ -850,7 +942,55 @@ class Ctl extends ChangeNotifier {
     );
   }
 
+  /// A player that neither begins nor says why would let the circle turn for ever.
+  void _begun() {
+    final from = _from;
+    if (from == null || loading || failure != null) return;
+    if ((at - from).abs() > 0.3) {
+      _from = null;
+    } else if (playing && ++_still >= 20) {
+      _from = null;
+      _broke('nothing came in $_still seconds');
+    }
+  }
+
+  /// Whatever goes wrong on the way, nobody should have to press play again.
+  void _keepOn() {
+    if (loading) return;
+    if (failure?.kind == Trouble.offline) {
+      final v = video, turn = _turn;
+      if (v == null || v.mine || ++_dark % 5 != 0) return;
+      unawaited(
+        resolver.resolve(v.id).then((_) {
+          if (turn == _turn && failure?.kind == Trouble.offline) unawaited(again(play: _wanted));
+        }, onError: (_) {}),
+      );
+      return;
+    }
+    if (failure != null) {
+      if (_knownGood && ++_dark % 15 == 0) unawaited(again(play: _wanted));
+      return;
+    }
+    _dark = 0;
+    if (!playing || _from != null) return;
+    if (!(engine?.waiting.value ?? false)) {
+      _hung = 0;
+      // It has recovered, so the ways that failed long ago count no more.
+      if (++_well >= 5) _knownGood = true;
+      if (_well >= 30) tries = 0;
+      return;
+    }
+    _well = 0;
+    if (++_hung < 20) return;
+    _hung = 0;
+    // A slow internet is no reason to give up. After the last way comes the first again.
+    if (tries >= 3) tries = 0;
+    _broke('nothing came for 20 seconds');
+  }
+
   void _second() {
+    _begun();
+    _keepOn();
     if (sleep == Sleep.time && DateTime.now().isAfter(sleepAt!)) {
       setSleep(Sleep.off);
       pause();
@@ -937,11 +1077,8 @@ class Ctl extends ChangeNotifier {
   void _broke(String why) {
     final v = video, st = stream;
     debugPrint('player: $why');
-    if (v == null) return;
-    if (loading) {
-      _late = why;
-      return;
-    }
+    if (loading) _early ??= why;
+    if (v == null || loading) return;
     if (v.mine || st == null) {
       failure = Failure('This file does not want to play.', why: why);
       notifyListeners();
@@ -962,7 +1099,6 @@ class Ctl extends ChangeNotifier {
   Future<void> again({bool play = true}) async {
     final v = video;
     if (v == null) return;
-    _net?.cancel();
     failure = null;
     loading = true;
     tries = 0;
@@ -1010,7 +1146,6 @@ class Ctl extends ChangeNotifier {
     _save();
     lib.settle();
     _turn++;
-    _net?.cancel();
     video = null;
     stream = null;
     about = null;
@@ -1056,8 +1191,9 @@ class Ctl extends ChangeNotifier {
   @override
   void dispose() {
     lib.removeListener(_aroundButtons);
+    // What is still on its way has nobody to tell any more.
+    _turn++;
     _clock?.cancel();
-    _net?.cancel();
     _noteTimer?.cancel();
     super.dispose();
   }

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:yfvp/core/store.dart';
 import 'package:yfvp/core/failure.dart';
 import 'package:yfvp/core/say.dart';
 import 'package:yfvp/data/bring.dart';
@@ -311,5 +312,20 @@ https://v/4k
     await app.saver.remove(v.id);
     expect(app.saver.dir.listSync(), isEmpty);
     app.ctl.dispose();
+  });
+
+  test('a save that fails once is not the last one', () async {
+    final d = Directory.systemTemp.createTempSync('yfvp_store');
+    addTearDown(() => d.deleteSync(recursive: true));
+    // Something stands where the folder should be, as good as a phone without room.
+    final block = File('${d.path}/data')..writeAsStringSync('');
+    final s = Store(Directory(block.path));
+    s.write('a', () => {'n': 1});
+    await s.flush();
+    block.deleteSync();
+    s.write('b', () => {'n': 2});
+    await s.flush();
+    expect(s.read('a'), {'n': 1});
+    expect(s.read('b'), {'n': 2});
   });
 }

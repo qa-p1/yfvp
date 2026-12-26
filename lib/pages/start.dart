@@ -25,38 +25,50 @@ class StartPage extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: [
-                  const Align(alignment: Alignment.centerLeft, child: YfWordmark('yfvp')),
-                  Expanded(
-                    child: ClipRRect(borderRadius: BorderRadius.circular(YfRadii.picture), child: const Ridge()),
+            // A phone on its side has less room than this needs. Then it scrolls.
+            child: LayoutBuilder(
+              builder: (context, room) => SingleChildScrollView(
+                child: SizedBox(
+                  height: max(room.maxHeight, 470),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 16,
+                      children: [
+                        const Align(alignment: Alignment.centerLeft, child: YfWordmark('yfvp')),
+                        Expanded(
+                          child: ClipRRect(borderRadius: BorderRadius.circular(YfRadii.picture), child: const Ridge()),
+                        ),
+                        Text('Every video. None of the noise.', style: YfType.display.copyWith(color: p.ink)),
+                        Text(
+                          'No ads, no Shorts unless you want them, and it keeps playing when you leave. Free, private, on all your devices.',
+                          style: YfType.body.copyWith(color: p.inkSoft),
+                        ),
+                        YfPrimaryButton(
+                          label: 'Bring my YouTube with me',
+                          icon: Ph.user,
+                          onTap: () => done(const SignInPage()),
+                        ),
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Expanded(
+                              child: YfQuietButton(
+                                label: 'Use a file',
+                                onPage: true,
+                                onTap: () => done(const BringPage()),
+                              ),
+                            ),
+                            Expanded(
+                              child: YfQuietButton(label: 'Start fresh', onPage: true, onTap: done),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                  Text('Every video. None of the noise.', style: YfType.display.copyWith(color: p.ink)),
-                  Text(
-                    'No ads, no Shorts unless you want them, and it keeps playing when you leave. Free, private, on all your devices.',
-                    style: YfType.body.copyWith(color: p.inkSoft),
-                  ),
-                  YfPrimaryButton(
-                    label: 'Bring my YouTube with me',
-                    icon: Ph.user,
-                    onTap: () => done(const SignInPage()),
-                  ),
-                  Row(
-                    spacing: 8,
-                    children: [
-                      Expanded(
-                        child: YfQuietButton(label: 'Use a file', onPage: true, onTap: () => done(const BringPage())),
-                      ),
-                      Expanded(
-                        child: YfQuietButton(label: 'Start fresh', onPage: true, onTap: done),
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),

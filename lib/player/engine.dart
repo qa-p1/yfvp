@@ -14,6 +14,7 @@ class Source {
     this.width = 0,
     this.height = 0,
     this.live = false,
+    this.files,
   });
   final String url;
   final String? sound;
@@ -30,6 +31,9 @@ class Source {
   final int height;
   final bool live;
 
+  /// Picture and sound of the same video in plain files, for a player that can only go fast with those. Null when there are none.
+  final Future<({String picture, String sound})> Function()? files;
+
   /// The same from another place.
   Source from(double start, {required bool play}) => Source(
     url: url,
@@ -42,6 +46,7 @@ class Source {
     width: width,
     height: height,
     live: live,
+    files: files,
   );
 }
 
@@ -59,11 +64,17 @@ abstract class Engine {
   final small = ValueNotifier<bool>(false);
   final onTv = ValueNotifier<bool>(false);
 
+  /// The fastest that this video can go here.
+  final fastest = ValueNotifier<double>(4);
+
   void Function()? onEnd;
   void Function(String why)? onError;
   void Function(Ask what, double to)? onAsk;
 
   Future<void> open(Source s);
+
+  /// What the player itself says about its state, for tool/smoke.py.
+  Future<Map<String, String>> facts() async => const {};
   Future<void> play();
   Future<void> pause();
   Future<void> seek(double to, {bool exact = true});

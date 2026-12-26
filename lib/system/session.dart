@@ -52,6 +52,9 @@ abstract class Session {
   /// Something plays now, so whatever else made sound has to stop.
   Future<void> loud() async {}
 
+  /// Somebody pressed play or pause, or another video began. An interruption before that has nothing more to say.
+  void decided() {}
+
   /// Null where the system has nothing of the kind.
   static Future<Session?> start(Directory cache) async {
     try {
@@ -97,7 +100,11 @@ abstract class Session {
 class _Service extends Session {
   late final _handler = _Handler(this);
   AudioSession? _sound;
+
+  /// Something else has the sound since the video played.
   bool _stopped = false;
+  Timer? _look;
+  int _still = 0;
   String _what = '';
 
   Future<void> _listen() async {
@@ -117,13 +124,32 @@ class _Service extends Session {
     s.interruptionEventStream.listen((e) {
       if (e.type == AudioInterruptionType.duck) return onQuiet?.call(e.begin ? 0.3 : 1);
       if (e.begin) {
-        _stopped = _handler.playbackState.value.playing;
+        if (_stopped || !_handler.playbackState.value.playing) return;
         onAsk?.call(Ask.pause, 0);
-      } else if (_stopped && e.type == AudioInterruptionType.pause) {
-        _stopped = false;
-        onAsk?.call(Ask.play, 0);
+        _stopped = true;
+        _still = 0;
+        // Android does not say when another app that took the sound for good is done with it.
+        _look = Timer.periodic(const Duration(seconds: 2), (_) async {
+          final busy = await AndroidAudioManager().isMusicActive().catchError((_) => true);
+          _still = busy ? 0 : _still + 1;
+          if (_still >= 2) _goOn();
+        });
+      } else {
+        _goOn();
       }
     });
+  }
+
+  void _goOn() {
+    if (!_stopped) return;
+    decided();
+    onAsk?.call(Ask.play, 0);
+  }
+
+  @override
+  void decided() {
+    _stopped = false;
+    _look?.cancel();
   }
 
   @override

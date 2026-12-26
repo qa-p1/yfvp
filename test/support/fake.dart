@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -74,16 +75,16 @@ Map<String, Object?> player(String id, {int seconds = 600}) => {
   },
 };
 
-Web fakeWeb(Object? Function(http.Request r) answer) => Web(
+Web fakeWeb(FutureOr<Object?> Function(http.Request r) answer) => Web(
   client: MockClient((r) async {
-    final a = answer(r);
+    final a = await answer(r);
     if (a is http.Response) return a;
     if (a == null) return http.Response('', 404);
     return http.Response.bytes(utf8.encode(jsonEncode(a)), 200, headers: {'content-type': 'application/json'});
   }),
 );
 
-App fakeApp(Web web, {FakeEngine? engine, String? key}) {
+App fakeApp(Web web, {Engine? engine, String? key}) {
   final d = Directory.systemTemp.createTempSync('yfvp_test');
   addTearDown(() {
     if (d.existsSync()) d.deleteSync(recursive: true);

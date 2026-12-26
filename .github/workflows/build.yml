@@ -7,10 +7,11 @@ on:
     paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
     inputs:
-      only: { description: 'check, android, ios, macos, windows or linux; empty for all', default: '' }
+      only: { description: 'check, android, ios, macos, windows, linux, speed for how fast Apple really plays, or phone for the real player on a simulated iPhone; empty for all', default: '' }
+      mac: { description: 'the Mac to build and try on, like macos-15-intel', default: macos-latest }
+      tried: { description: 'on a Mac: the id of a run whose app is tried, instead of building it again', default: '' }
+      video: { description: 'on Windows: ids of real videos that yfvp should also play there', default: '' }
       # The draft of a release without a tag. GitHub sets the tag when the maker publishes it.
-      mac: { description: 'the number of a run, with only = try: starts its Mac app again and again', default: '' }
-      window: { description: 'anything, with only = try: also the whole screen and the small window', default: '' }
       release: { description: 'like v1.0.0, to make its draft from this commit', default: '' }
 
 permissions:
@@ -30,13 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: What the native parts are built with
-        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libx11-dev libxi-dev
+        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libx11-dev libxi-dev libmpv-dev ffmpeg
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - run: flutter pub get
       - run: dart format --set-exit-if-changed lib test
       - run: flutter analyze
-      - run: flutter test
+      - name: Tests, some of them with the real mpv
+        env: { YFVP_AUDIO_OUT: 'null', YFVP_VIDEO_OUT: 'null' }
+        run: flutter test
 
   ios:
     if: ${{ !inputs.only || inputs.only == 'ios' }}
@@ -57,6 +60,38 @@ jobs:
           zip -qry yfvp-ios-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with: { name: ios, path: yfvp-ios-unsigned.ipa }
+
+  # What Apple's player does with a list and with files at more than twice the speed, on a Mac and on an iPhone of the simulator.
+  speed:
+    if: ${{ inputs.only == 'speed' }}
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/s && (python3 tool/speed/serve.py 8765 & echo $! > /tmp/s/pid)
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8765/v.m3u8 > /dev/null && break; sleep 1; done
+          make() { "$@" 2> /tmp/s/why || "$@" -D OLD_TAP || { cat /tmp/s/why; exit 1; }; }
+          make swiftc -O tool/speed/speed.swift -o /tmp/s/mac
+          for k in list files; do for r in 2.25 3; do /tmp/s/mac $k http://127.0.0.1:8765 $r || true; done; done
+          make xcrun -sdk iphonesimulator swiftc -O -target "$(uname -m)-apple-ios17.0-simulator" tool/speed/speed.swift -o /tmp/s/phone
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print([d['udid'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'iPhone' in d['name']][-1])")
+          xcrun simctl boot $id && xcrun simctl bootstatus $id -b > /dev/null
+          echo "On the iPhone:"
+          for k in list files; do for r in 2.25 3; do xcrun simctl spawn $id /tmp/s/phone $k http://127.0.0.1:8765 $r || true; done; done
+          kill $(cat /tmp/s/pid)
+
+  # yfvp's own player there: holding for more than twice the speed, and coming back after another app had the sound.
+  phone:
+    if: ${{ inputs.only == 'phone' }}
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug -t tool/phone/hold.dart
+      - run: python3 tool/phone/hold.py build/ios/iphonesimulator/Runner.app
 
   android:
     outputs:
@@ -103,60 +138,47 @@ jobs:
 
   macos:
     if: ${{ !inputs.only || inputs.only == 'macos' }}
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.mac || 'macos-latest' }} # Apple's chip, like the Macs of today
+    permissions: { contents: read, actions: read }
+    env:
+      APP: build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp
     steps:
       - uses: actions/checkout@v4
       - name: The newest Xcode here
+        if: ${{ !inputs.tried }}
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - uses: subosito/flutter-action@v2
+        if: ${{ !inputs.tried }}
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - name: Build the app and the disk image
+        if: ${{ !inputs.tried }}
         run: |
           flutter build macos --release --dart-define=COMMIT=$GITHUB_SHA
-          APP=build/macos/Build/Products/Release/yfvp.app
+          APP=${APP%/Contents/*}
           # For Macs with Apple's own chip and with Intel's.
           [ "$(lipo -archs "$APP/Contents/MacOS/yfvp" | wc -w)" -eq 2 ]
           codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$APP"
           mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname yfvp -srcfolder dmg -ov -format UDZO yfvp-macos.dmg
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.tried }}
         with: { name: macos, path: yfvp-macos.dmg }
+      - name: The app another run built
+        if: ${{ inputs.tried }}
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.tried }}' }
+        run: |
+          gh run download "$RUN" --name macos --dir got
+          hdiutil attach got/yfvp-macos.dmg -mountpoint "$RUNNER_TEMP/yfvp" -nobrowse -readonly
+          mkdir -p "${APP%/yfvp.app/*}" && cp -R "$RUNNER_TEMP/yfvp/yfvp.app" "${APP%/yfvp.app/*}/"
       - name: It plays
         timeout-minutes: 5
-        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 2 --seconds 60
+        run: python3 -u tool/smoke.py "$APP" --times 2 --seconds 60
       - name: The whole screen and the small window
         timeout-minutes: 5
-        run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
-
-  # Why does it stand still now and then? Not part of a build. Takes turns with the Mac apps of several runs on every machine,
-  # and begins with another one on the next machine, because a machine that stood still once is slow from then on.
-  try:
-    if: ${{ inputs.only == 'try' }}
-    runs-on: macos-15-intel
-    permissions: { contents: read, actions: read }
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix: { machine: [0, 1, 2, 3] }
-    steps:
-      - uses: actions/checkout@v4
-      - name: Again and again
-        env: { GH_TOKEN: '${{ github.token }}', RUNS: '${{ inputs.mac }}' }
-        run: |
-          runs=($RUNS); mkdir seen
-          for r in "${runs[@]}"; do
-            gh run download "$r" -n macos -D "$r" && hdiutil attach -quiet -nobrowse -mountpoint "/tmp/$r" "$r/yfvp-macos.dmg" && cp -R "/tmp/$r/yfvp.app" "$r/"
-          done
-          for i in 0 1 2 3 4 5; do
-            r=${runs[$(( (i + ${{ matrix.machine }}) % ${#runs[@]} ))]}
-            python3 -u tool/smoke.py "$r/yfvp.app/Contents/MacOS/yfvp" --times 1 --seconds ${{ inputs.window && '80 --window' || '50' }} > seen/$i-$r.txt 2>&1 &
-            me=$!
-            for t in 1 2 3; do sleep 6; { date; uptime; ps -Ao %cpu,rss,comm -r | head -6; } >> seen/$i-$r-machine.txt; done
-            wait $me && echo "$i $r plays" || echo "$i $r stands still: $(grep FAILED seen/$i-$r.txt)"
-          done
+        run: python3 -u tool/smoke.py "$APP" --times 1 --seconds 90 --window --picture smoke-macos.png
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'seen-${{ matrix.machine }}', path: seen }
+        with: { name: smoke-macos, path: 'smoke-macos*', if-no-files-found: ignore }
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
@@ -182,6 +204,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test
         run: python tool/smoke.py build/windows/x64/runner/Release/yfvp.exe --window --picture smoke-windows.png
+      - name: A real video
+        if: ${{ inputs.video != '' }}
+        timeout-minutes: 8
+        env: { VIDEO: '${{ inputs.video }}', APP: build/windows/x64/runner/Release/yfvp.exe }
+        run: |
+          # YouTube does not let every machine in, so this only tells.
+          for v in $VIDEO; do echo "== $v"; python tool/smoke.py $APP --times 2 --seconds 80 --video "$v" --picture "smoke-windows-$v.png" || true; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-windows, path: 'smoke-windows*', if-no-files-found: ignore }

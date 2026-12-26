@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import '../core/web.dart';
 import '../youtube/models.dart';
+import 'feed.dart';
 
 /// Where one piece of a file starts, how long it is in bytes and in seconds.
 class Piece {
@@ -63,6 +65,8 @@ class LocalHls {
   final _texts = <String, String>{};
   final _files = <String, File>{};
   final _folders = <String, Directory>{};
+  final _feeds = <String, Feed>{};
+  final _relays = <String, String>{};
   static final _dice = Random.secure();
 
   Future<String> _base() async {
@@ -101,6 +105,81 @@ class LocalHls {
       _server = null;
     }
     return _base();
+  }
+
+  /// An address on this device for a file on YouTube, for a player that would ask YouTube for all of it at once.
+  Future<Uri> feed(Feed f) async {
+    final base = await _awake(), path = '/${_key()}/f.${f.mime.contains('webm') ? 'webm' : 'mp4'}';
+    _feeds[path] = f;
+    while (_feeds.length > 8) {
+      _feeds.remove(_feeds.keys.first);
+    }
+    return Uri.parse('$base$path');
+  }
+
+  /// An address on this device for one of YouTube's lists. Everything in it comes through here too, because YouTube gives it only
+  /// to the internet address that asked for the list, and a player may go out by another one.
+  Future<Uri> relay(String url, {String agent = '', bool sound = false}) async {
+    final base = await _awake(), key = _key();
+    _relays[key] = agent;
+    while (_relays.length > 8) {
+      _relays.remove(_relays.keys.first);
+    }
+    return Uri.parse('$base${_link(key, url, sound ? 'a' : 'v', 'm3u8')}');
+  }
+
+  static String _link(String key, String url, String track, String end) =>
+      '/$key/$track.$end?u=${base64Url.encode(utf8.encode(url))}';
+
+  /// The same list, with addresses on this device.
+  static String relayed(String list, Uri from, String key, String track) {
+    final piece = list.contains('#EXT-X-MAP') ? 'mp4' : (track == 'a' ? 'aac' : 'ts');
+    final out = <String>[];
+    var isList = false;
+    for (final l in list.split('\n').map((l) => l.trim())) {
+      if (l.startsWith('#')) {
+        isList = l.startsWith('#EXT-X-STREAM-INF');
+        final to = l.startsWith('#EXT-X-MEDIA')
+            ? (l.contains('TYPE=AUDIO') ? 'a' : 't', 'm3u8')
+            : (track, l.startsWith('#EXT-X-MAP') ? 'mp4' : 'm3u8');
+        out.add(
+          l.replaceAllMapped(
+            RegExp('URI="([^"]*)"'),
+            (m) => 'URI="${_link(key, '${from.resolve(m[1]!)}', to.$1, to.$2)}"',
+          ),
+        );
+      } else {
+        out.add(l.isEmpty ? l : _link(key, '${from.resolve(l)}', track, isList ? 'm3u8' : piece));
+        isList = false;
+      }
+    }
+    return out.join('\n');
+  }
+
+  Future<bool> _relay(HttpRequest q) async {
+    final m = RegExp(r'^/(\w+)/(\w)\.\w+$').firstMatch(q.uri.path), agent = _relays[m?[1]], r = q.response;
+    if (m == null || agent == null) return false;
+    final u = Uri.parse(utf8.decode(base64Url.decode(q.uri.queryParameters['u'] ?? '')));
+    if (u.scheme != 'https' || !RegExp(r'(^|\.)(googlevideo|youtube)\.com$').hasMatch(u.host)) return false;
+    final range = q.headers.value('range');
+    final a = await web.send(
+      'GET',
+      u,
+      // From the beginning to the end is the same as everything, and YouTube has something against the first.
+      headers: {if (agent.isNotEmpty) 'User-Agent': agent, if (range != null && range != 'bytes=0-') 'Range': range},
+    );
+    r.statusCode = a.statusCode;
+    if (String.fromCharCodes(a.bodyBytes.take(7)) == '#EXTM3U') {
+      r.headers.set('Content-Type', 'application/vnd.apple.mpegurl');
+      r.write(relayed(utf8.decode(a.bodyBytes), u, m[1]!, m[2]!));
+      return true;
+    }
+    for (final h in const ['content-type', 'content-range']) {
+      if (a.headers[h] case final v?) r.headers.set(h, v);
+    }
+    r.contentLength = a.bodyBytes.length;
+    r.add(a.bodyBytes);
+    return true;
   }
 
   /// An address for a video that lies in a folder in many small pieces.
@@ -154,18 +233,22 @@ class LocalHls {
   Future<void> _serve(HttpRequest q) async {
     final r = q.response;
     try {
-      final text = _texts[q.uri.path], file = _files[q.uri.path] ?? _inFolder(q.uri.path);
+      final text = _texts[q.uri.path], file = _files[q.uri.path] ?? _inFolder(q.uri.path), feed = _feeds[q.uri.path];
       if (text != null || file != null && file.path.endsWith('.m3u8') && file.existsSync()) {
         r.headers.set('Content-Type', 'application/vnd.apple.mpegurl');
         r.write(text ?? await file!.readAsString());
-      } else if (file != null && file.existsSync()) {
-        final size = file.lengthSync();
+      } else if (feed != null || file != null && file.existsSync()) {
+        final size = await feed?.length() ?? file!.lengthSync();
         r.headers
-          ..set('Content-Type', switch (file.path.split('.').last) {
-            'ts' => 'video/mp2t',
-            'aac' => 'audio/aac',
-            _ => 'video/mp4',
-          })
+          ..set(
+            'Content-Type',
+            feed?.mime.split(';').first ??
+                switch (file!.path.split('.').last) {
+                  'ts' => 'video/mp2t',
+                  'aac' => 'audio/aac',
+                  _ => 'video/mp4',
+                },
+          )
           ..set('Accept-Ranges', 'bytes');
         final m = RegExp(r'bytes=(\d*)-(\d*)').firstMatch(q.headers.value('range') ?? '');
         var a = 0, b = size - 1;
@@ -181,8 +264,9 @@ class LocalHls {
           r.headers.set('Content-Range', 'bytes $a-$b/$size');
         }
         r.contentLength = b - a + 1;
-        if (q.method != 'HEAD') await r.addStream(file.openRead(a, b + 1));
-      } else {
+        r.bufferOutput = false;
+        if (q.method != 'HEAD') await r.addStream(feed?.read(a, b) ?? file!.openRead(a, b + 1));
+      } else if (!await _relay(q)) {
         r.statusCode = 404;
       }
     } on Object {

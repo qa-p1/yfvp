@@ -10,7 +10,7 @@ import UIKit
 final class Player: NSObject {
   static let shared = Player()
 
-  private let player = AVPlayer()
+  private var player = AVPlayer()
   private let net = NWPathMonitor()
   private let surface = Surface()
   lazy var turner = Turner(surface)
@@ -27,6 +27,12 @@ final class Player: NSObject {
   private var autoPip = true
   private var listenOnly = false
   private var pipOn = false
+
+  /// A call, or another app with sound, took it away in the middle of a video.
+  private var cut = false
+  private var over = false
+  private var quiet = 0
+  private var awake = UIBackgroundTaskIdentifier.invalid
   private var work = UIBackgroundTaskIdentifier.invalid
   private var info: [String: Any] = [:]
   private var artwork = ""
@@ -46,25 +52,14 @@ final class Player: NSObject {
 
     net.start(queue: .global(qos: .utility))
     surface.layer.backgroundColor = UIColor.black.cgColor
-    surface.playerLayer.player = player
     surface.playerLayer.videoGravity = .resizeAspect
-    player.allowsExternalPlayback = true
-    player.usesExternalPlaybackWhileExternalScreenIsActive = true
-    player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-    player.automaticallyWaitsToMinimizeStalling = true
+    take(player)
 
     if AVPictureInPictureController.isPictureInPictureSupported() {
       pip = AVPictureInPictureController(playerLayer: surface.playerLayer)
       pip?.delegate = self
       pip?.canStartPictureInPictureAutomaticallyFromInline = autoPip
     }
-    watching = [
-      player.observe(\.timeControlStatus) { [weak self] _, _ in DispatchQueue.main.async { self?.state() } },
-      player.observe(\.isExternalPlaybackActive) { [weak self] p, _ in
-        DispatchQueue.main.async { self?.send(["tv": p.isExternalPlaybackActive]) }
-      },
-    ]
-    ticker = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in self?.tick() }
     let n = NotificationCenter.default
     n.addObserver(self, selector: #selector(ended), name: .AVPlayerItemDidPlayToEndTime, object: nil)
     n.addObserver(self, selector: #selector(stalled), name: .AVPlayerItemFailedToPlayToEndTime, object: nil)
@@ -72,9 +67,29 @@ final class Player: NSObject {
     n.addObserver(self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
     n.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
     n.addObserver(self, selector: #selector(cameBack), name: UIApplication.willEnterForegroundNotification, object: nil)
+    n.addObserver(self, selector: #selector(active), name: UIApplication.didBecomeActiveNotification, object: nil)
+    Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.watch() }
     n.addObserver(self, selector: #selector(held), name: UIDevice.orientationDidChangeNotification, object: nil)
     UIDevice.current.beginGeneratingDeviceOrientationNotifications()
     remote()
+  }
+
+  /// This one is seen and heard from now on.
+  private func take(_ p: AVPlayer) {
+    if let ticker { player.removeTimeObserver(ticker) }
+    player = p
+    p.allowsExternalPlayback = true
+    p.usesExternalPlaybackWhileExternalScreenIsActive = true
+    p.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+    p.automaticallyWaitsToMinimizeStalling = true
+    watching = [
+      p.observe(\.timeControlStatus) { [weak self] _, _ in DispatchQueue.main.async { self?.state() } },
+      p.observe(\.isExternalPlaybackActive) { [weak self] p, _ in
+        DispatchQueue.main.async { self?.send(["tv": p.isExternalPlaybackActive]) }
+      },
+    ]
+    ticker = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in self?.tick() }
+    surface.playerLayer.player = p
   }
 
   @objc private func held() {
@@ -90,10 +105,13 @@ final class Player: NSObject {
     case "open": open(a)
     case "play":
       wanted = true
+      over = false
+      back()
       session()
       player.playImmediately(atRate: rate)
     case "pause":
       wanted = false
+      back()
       player.pause()
     case "seek":
       seek(a["to"] as? Double ?? 0, exact: a["exact"] as? Bool ?? true)
@@ -102,6 +120,16 @@ final class Player: NSObject {
       player.defaultRateIfPossible(rate)
       if player.timeControlStatus != .paused { player.rate = rate }
       nowPlaying()
+    case "files": return files(a, result)
+    #if DEBUG
+      // What a call does, for tool/phone/hold.py: the simulator has none. The end is not told, as with many other apps.
+      case "cut":
+        player.pause()
+        interrupted(
+          Notification(
+            name: AVAudioSession.interruptionNotification,
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]))
+    #endif
     case "volume": player.volume = Float(a["to"] as? Double ?? 1)
     case "limit":
       limit = CGSize(width: a["width"] as? Double ?? 0, height: a["height"] as? Double ?? 0)
@@ -182,6 +210,9 @@ final class Player: NSObject {
       return send(["error": "no address"])
     }
     session()
+    over = false
+    back()
+    spare = nil
     language = a["language"] as? String ?? ""
     startAt = a["start"] as? Double ?? 0
     rate = Float(a["rate"] as? Double ?? 1)
@@ -193,6 +224,15 @@ final class Player: NSObject {
     item.audioTimePitchAlgorithm = .timeDomain
     item.preferredForwardBufferDuration = 0
     item.preferredMaximumResolution = listenOnly ? CGSize(width: 256, height: 256) : limit
+    look(item)
+    player.defaultRateIfPossible(rate)
+    jumping = 0
+    player.replaceCurrentItem(with: item)
+    if startAt > 0 { item.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), completionHandler: nil) }
+    if wanted { player.playImmediately(atRate: rate) }
+  }
+
+  private func look(_ item: AVPlayerItem) {
     itemWatching = [
       item.observe(\.status) { [weak self] i, _ in DispatchQueue.main.async { self?.ready(i) } },
       item.observe(\.presentationSize) { [weak self] i, _ in
@@ -200,11 +240,87 @@ final class Player: NSObject {
       },
       item.observe(\.isPlaybackBufferEmpty) { [weak self] _, _ in DispatchQueue.main.async { self?.state() } },
     ]
-    player.defaultRateIfPossible(rate)
+  }
+
+  // MARK: Faster than twice
+
+  /// Above twice the speed Apple's player goes through a list by its key pictures alone, and YouTube's lists have none: then it loads for
+  /// ever. A picture and a sound in plain files play at any speed. So a second player opens those where the video will be in a moment,
+  /// and takes over only when it has enough. Until then nobody sees or hears it. Answers whether it did.
+  private var spare: AVPlayer?
+
+  private func files(_ a: [String: Any], _ result: @escaping FlutterResult) {
+    func at(_ k: String) -> URL? { (a[k] as? String).flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : URL(string: $0) } }
+    guard let picture = at("picture"), let voice = at("sound"), let old = player.currentItem else { return result(false) }
+    let next = AVPlayer()
+    spare = next
+    Task { @MainActor in
+      let item = try? await Self.both(picture, voice)
+      func no() {
+        if self.spare === next { self.spare = nil }
+        next.replaceCurrentItem(with: nil)
+        result(false)
+      }
+      guard let item, self.spare === next, self.player.currentItem === old else { return no() }
+      item.audioTimePitchAlgorithm = .timeDomain
+      next.isMuted = true
+      next.replaceCurrentItem(with: item)
+      var goal = 0.0
+      /// Where the video will be when this one is ready.
+      func aim() async {
+        goal = self.player.currentTime().seconds + 1.5 * Double(max(1, self.player.rate))
+        _ = await next.seek(to: CMTime(seconds: goal, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+      }
+      let began = Date()
+      while item.status == .unknown, Date().timeIntervalSince(began) < 12 { try? await Task.sleep(nanoseconds: 50_000_000) }
+      guard item.status == .readyToPlay, self.spare === next else { return no() }
+      await aim()
+      while Date().timeIntervalSince(began) < 20 {
+        guard self.spare === next, self.player.currentItem === old, item.status == .readyToPlay else { return no() }
+        let now = self.player.currentTime().seconds
+        if now < goal - 8 {
+          await aim()  // Somebody went back meanwhile.
+        } else if item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull {
+          if now >= goal - 0.03 || self.player.timeControlStatus != .playing {
+            self.swap(to: next, item, old)
+            return result(true)
+          }
+        } else if now > goal + 0.5 {
+          await aim()
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      no()
+    }
+  }
+
+  private func swap(to next: AVPlayer, _ item: AVPlayerItem, _ old: AVPlayerItem) {
+    let was = player
+    spare = nil
     jumping = 0
-    player.replaceCurrentItem(with: item)
-    if startAt > 0 { item.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), completionHandler: nil) }
-    if wanted { player.playImmediately(atRate: rate) }
+    next.volume = was.volume
+    next.isMuted = false
+    if was.timeControlStatus != .playing { next.seek(to: was.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero) }
+    look(item)
+    take(next)
+    next.defaultRateIfPossible(rate)
+    if wanted, !cut { next.playImmediately(atRate: rate) }
+    was.pause()
+    was.replaceCurrentItem(with: nil)
+    nowPlaying()
+  }
+
+  private static func both(_ picture: URL, _ voice: URL) async throws -> AVPlayerItem {
+    let p = AVURLAsset(url: picture), v = AVURLAsset(url: voice), all = AVMutableComposition()
+    guard let pt = try await p.loadTracks(withMediaType: .video).first, let vt = try await v.loadTracks(withMediaType: .audio).first,
+      let cp = all.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+      let cv = all.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw CocoaError(.fileReadCorruptFile) }
+    let long = try await p.load(.duration), heard = try await v.load(.duration)
+    try cp.insertTimeRange(CMTimeRange(start: .zero, duration: long), of: pt, at: .zero)
+    try cv.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(long, heard)), of: vt, at: .zero)
+    cp.preferredTransform = try await pt.load(.preferredTransform)
+    return AVPlayerItem(asset: all)
   }
 
   private func ready(_ item: AVPlayerItem) {
@@ -240,6 +356,12 @@ final class Player: NSObject {
   }
 
   private func seek(_ to: Double, exact: Bool) {
+    over = false
+    // Before it is ready Apple's player takes a wish, but no question about it: that would end the whole app.
+    guard let item = player.currentItem, item.status == .readyToPlay else {
+      player.currentItem?.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), completionHandler: nil)
+      return
+    }
     jumping += 1
     let slack = exact ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
     player.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) {
@@ -254,7 +376,9 @@ final class Player: NSObject {
   }
 
   private func close() {
+    spare = nil
     wanted = false
+    back()
     pip?.stopPictureInPicture()
     player.pause()
     itemWatching = []
@@ -285,13 +409,23 @@ final class Player: NSObject {
     send(m)
   }
 
+  private var smallAndStopped: Bool {
+    pipOn && !cut && !over && player.timeControlStatus == .paused && player.currentItem?.status == .readyToPlay
+  }
+
   private func state() {
+    // The button in the small window stops the player itself. That is a pause like any other. But a call stops it too, and says so only a
+    // moment later.
+    if smallAndStopped {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in if smallAndStopped { wanted = false } }
+    }
     send(["playing": player.timeControlStatus != .paused, "waiting": player.timeControlStatus == .waitingToPlayAtSpecifiedRate])
     nowPlaying()
   }
 
   @objc private func ended(_ n: Notification) {
     guard n.object as? AVPlayerItem === player.currentItem else { return }
+    over = true
     send(["ended": true])
   }
 
@@ -301,14 +435,52 @@ final class Player: NSObject {
     send(["error": "\(e?.domain ?? "") \(e?.code ?? 0) \(e?.localizedDescription ?? "")"])
   }
 
-  /// A call came in. After it the video goes on, but only if it was playing before.
+  /// A call came in, or a video in another app. After it this one goes on, but only if it was playing before. The system does not
+  /// always say when it is over, and not always that yfvp may go on, so [watch] looks too.
   @objc private func interrupted(_ n: Notification) {
     guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let kind = AVAudioSession.InterruptionType(rawValue: raw)
     else { return }
-    if kind == .ended, wanted, let o = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-      AVAudioSession.InterruptionOptions(rawValue: o).contains(.shouldResume)
-    {
-      session()
+    DispatchQueue.main.async { [self] in
+      if kind == .ended { return goOn() }
+      guard wanted, !cut else { return }
+      cut = true
+      quiet = 0
+      // An app without a sound is put to sleep. For a short one it stays awake, to notice the end.
+      awake = UIApplication.shared.beginBackgroundTask { [self] in rest() }
+    }
+  }
+
+  private func rest() {
+    UIApplication.shared.endBackgroundTask(awake)
+    awake = .invalid
+  }
+
+  /// The interruption is over, or a person decided something meanwhile.
+  private func back() {
+    cut = false
+    rest()
+  }
+
+  private func goOn() {
+    guard cut else { return }
+    guard wanted else { return back() }
+    do { try AVAudioSession.sharedInstance().setActive(true) } catch { return }  // Still taken. Later then.
+    back()
+    player.playImmediately(atRate: rate)
+  }
+
+  @objc private func active() {
+    if cut, !AVAudioSession.sharedInstance().isOtherAudioPlaying { goOn() }
+  }
+
+  /// Every two seconds: is what should play really playing?
+  private func watch() {
+    if cut {
+      // Twice, because between two short videos it is quiet for a moment too.
+      quiet = AVAudioSession.sharedInstance().isOtherAudioPlaying ? 0 : quiet + 1
+      if quiet >= 2 { goOn() }
+    } else if wanted, !over, !pipOn, player.timeControlStatus == .paused, player.currentItem?.status == .readyToPlay {
+      // Something stopped it and told nobody.
       player.playImmediately(atRate: rate)
     }
   }

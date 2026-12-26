@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yf_kit/yf_kit.dart';
+import 'package:yfvp/core/failure.dart';
 import 'package:yfvp/main.dart';
 import 'package:yfvp/ui/app.dart';
 import 'package:yfvp/ui/stage.dart';
@@ -368,5 +372,72 @@ void main() {
     expect(t.testTextInput.isVisible, isFalse);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 30));
+  });
+
+  testWidgets('a video that waits for ever is opened again where it was, and goes on doing so', (t) async {
+    await start(t);
+    for (var i = 0; i < 10; i++) {
+      e.at.value = 111.0 + i;
+      await t.pump(const Duration(seconds: 1));
+    }
+    e.said.clear();
+    e.waiting.value = true;
+    for (var i = 0; i < 400; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(e.said.where((x) => x == 'open').length, greaterThanOrEqualTo(8));
+    expect(e.source!.start, 120);
+    e.waiting.value = false;
+    for (var i = 0; i < 40; i++) {
+      e.at.value += 1;
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(app.ctl.failure, isNull);
+    expect(app.ctl.playing, isTrue);
+    await stop(t);
+  });
+
+  testWidgets('without internet it says so, and plays by itself when it is back', (t) async {
+    var net = true;
+    e = FakeEngine();
+    app = fakeApp(
+      fakeWeb((r) {
+        if (!net) throw const SocketException('gone');
+        return r.url.path.endsWith('/player')
+            ? player(r.url.queryParameters['id']!)
+            : r.url.path.startsWith('/youtubei')
+            ? {'a': 1}
+            : null;
+      }),
+      engine: e,
+    );
+    app.lib.set((s) => s.welcomed = true);
+    await t.pumpWidget(Yfvp(app));
+    net = false;
+    unawaited(app.ctl.open(const Video(id: id, title: 'A video', seconds: 600)));
+    for (var i = 0; i < 20 && app.ctl.failure == null; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(app.ctl.failure?.kind, Trouble.offline);
+    net = true;
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(app.ctl.failure, isNull);
+    expect(app.ctl.playing, isTrue);
+    await stop(t);
+  });
+
+  testWidgets('ten videos opened one after another: the last one plays', (t) async {
+    await start(t);
+    for (var i = 0; i < 10; i++) {
+      unawaited(app.ctl.open(Video(id: 'video00000$i', title: 'Video $i', seconds: 600)));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await t.pump(const Duration(seconds: 2));
+    expect(app.ctl.video!.id, 'video000009');
+    expect(app.ctl.loading, isFalse);
+    expect(app.ctl.playing, isTrue);
+    await stop(t);
   });
 }
