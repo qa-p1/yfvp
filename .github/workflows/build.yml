@@ -128,30 +128,35 @@ jobs:
         timeout-minutes: 5
         run: python3 -u tool/smoke.py build/macos/Build/Products/Release/yfvp.app/Contents/MacOS/yfvp --times 1 --seconds 90 --window # without pictures: the tool for them waits for somebody to allow it
 
-  # Why does it stand still now and then? Not part of a build.
+  # Why does it stand still now and then? Not part of a build. Takes turns with the Mac apps of several runs on every machine,
+  # and begins with another one on the next machine, because a machine that stood still once is slow from then on.
   try:
     if: ${{ inputs.only == 'try' }}
     runs-on: macos-15-intel
     permissions: { contents: read, actions: read }
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { machine: [0, 1, 2, 3] }
     steps:
       - uses: actions/checkout@v4
       - name: Again and again
-        env: { GH_TOKEN: '${{ github.token }}' }
+        env: { GH_TOKEN: '${{ github.token }}', RUNS: '${{ inputs.mac }}' }
         run: |
-          gh run download ${{ inputs.mac }} -n macos
-          hdiutil attach -quiet -mountpoint /tmp/dmg yfvp-macos.dmg && cp -R /tmp/dmg/yfvp.app . && mkdir seen
-          for i in 1 2 3 4 5 6 7 8; do
-            python3 -u tool/smoke.py yfvp.app/Contents/MacOS/yfvp --times 1 --seconds ${{ inputs.window && '80 --window' || '50' }} > seen/$i.txt 2>&1 &
+          runs=($RUNS); mkdir seen
+          for r in "${runs[@]}"; do
+            gh run download "$r" -n macos -D "$r" && hdiutil attach -quiet -nobrowse -mountpoint "/tmp/$r" "$r/yfvp-macos.dmg" && cp -R "/tmp/$r/yfvp.app" "$r/"
+          done
+          for i in 0 1 2 3 4 5; do
+            r=${runs[$(( (i + ${{ matrix.machine }}) % ${#runs[@]} ))]}
+            python3 -u tool/smoke.py "$r/yfvp.app/Contents/MacOS/yfvp" --times 1 --seconds ${{ inputs.window && '80 --window' || '50' }} > seen/$i-$r.txt 2>&1 &
             me=$!
-            sleep 20
-            if kill -0 $me 2>/dev/null; then sample yfvp 2 -file seen/$i-stack.txt > /dev/null 2>&1 || true; fi
-            wait $me && echo "$i plays" || echo "$i stands still"
-            grep "^{" seen/$i.txt || true
+            for t in 1 2 3; do sleep 6; { date; uptime; ps -Ao %cpu,rss,comm -r | head -6; } >> seen/$i-$r-machine.txt; done
+            wait $me && echo "$i $r plays" || echo "$i $r stands still: $(grep FAILED seen/$i-$r.txt)"
           done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: seen, path: seen }
+        with: { name: 'seen-${{ matrix.machine }}', path: seen }
 
   windows:
     if: ${{ !inputs.only || inputs.only == 'windows' }}
