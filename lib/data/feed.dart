@@ -18,6 +18,9 @@ class FeedList {
   bool loading = false;
   Failure? failure;
 
+  /// The channels that were asked. Somebody followed since then is a reason to ask again.
+  Set<String> asked = const {};
+
   /// The names of the rows YouTube put the videos in, and which stood there.
   final shelves = <String, Set<String>>{};
 
@@ -36,7 +39,8 @@ class Feeds extends ChangeNotifier {
     final when = asInt(m?['at']);
     f
       ..videos = asList(m?['videos']).map(Video.fromJson).nonNulls.toList()
-      ..at = when == null ? null : DateTime.fromMillisecondsSinceEpoch(when);
+      ..at = when == null ? null : DateTime.fromMillisecondsSinceEpoch(when)
+      ..asked = asList(m?['asked']).whereType<String>().toSet();
     if (asMap(store.read('mine')) case final m?) {
       final at = asInt(m['at']);
       final f = lists[FeedKind.mine]!
@@ -63,7 +67,8 @@ class Feeds extends ChangeNotifier {
   void show(List<Video> v) {
     lists[FeedKind.following]!
       ..videos = v
-      ..at = DateTime.now();
+      ..at = DateTime.now()
+      ..asked = {for (final c in lib.follows) c.id};
     notifyListeners();
   }
 
@@ -105,7 +110,8 @@ class Feeds extends ChangeNotifier {
   /// With [reading], nothing moves under the finger: what is new waits then.
   Future<void> load(FeedKind k, {bool fresh = false, bool Function()? reading}) async {
     final f = lists[k]!;
-    if (f.loading || (!fresh && !f.old)) return;
+    final more = k == FeedKind.following && lib.follows.any((c) => !f.asked.contains(c.id));
+    if (f.loading || (!fresh && !f.old && !more)) return;
     f
       ..loading = true
       ..failure = null
@@ -187,7 +193,7 @@ class Feeds extends ChangeNotifier {
 
     await Future.wait([for (var n = 0; n < 8; n++) work()]);
     if (found.isEmpty && broken != null) throw broken!;
-    final ids = all.map((c) => c.id).toSet();
+    final ids = f.asked = all.map((c) => c.id).toSet();
     // A channel that did not answer keeps the videos it had.
     for (final v in f.videos) {
       if (ids.contains(v.channelId)) found.putIfAbsent(v.id, () => v);
@@ -199,6 +205,7 @@ class Feeds extends ChangeNotifier {
       'feed',
       () => {
         'at': at,
+        'asked': ids.toList(),
         'videos': [for (final v in l) v.toJson()],
       },
     );

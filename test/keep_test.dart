@@ -98,6 +98,10 @@ void main() {
     expect(asked, 1);
     await a.store.flush();
     final b = Feeds(a.yt, a.account, a.lib, a.store);
-    expect(b.lists[FeedKind.following]!.old, isFalse);
+    await b.load(FeedKind.following);
+    expect(asked, 1);
+    a.lib.follows.add(const Channel(id: 'UCbbbbbbbbbbbbbbbbbbbbbb', name: 'Two'));
+    await b.load(FeedKind.following);
+    expect(asked, 3, reason: 'somebody new is followed');
   });
 }
