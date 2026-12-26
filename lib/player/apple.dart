@@ -50,6 +50,9 @@ class AppleEngine extends Engine {
   /// Something is being downloaded. It gets a little time when the app is left.
   static Future<void> busy(bool on) => _do.invokeMethod<void>('busy', {'on': on});
 
+  /// False on mobile data. Also before anything was played.
+  static Future<bool> wifi() async => await _do.invokeMethod<bool>('wifi') ?? true;
+
   Future<T?> _tell<T>(String what, [Map<String, Object?>? a]) => _do.invokeMethod<T>(what, a);
 
   @override
@@ -113,7 +116,7 @@ class AppleEngine extends Engine {
   Future<void> choices({required bool background, required bool pip, required int jump}) =>
       _tell('choices', {'background': background, 'pip': pip, 'jump': jump.toDouble()});
   @override
-  Future<bool> onWifi() async => await _tell<bool>('wifi') ?? true;
+  Future<bool> onWifi() => wifi();
   @override
   Future<bool> canSmall() async => await _tell<bool>('canPip') ?? false;
   @override

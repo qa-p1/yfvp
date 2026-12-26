@@ -33,7 +33,10 @@ class Feeds extends ChangeNotifier {
   Feeds(this.yt, this.account, this.lib, this.store) {
     final m = asMap(store.read('feed'));
     final f = lists[FeedKind.following]!;
-    f.videos = asList(m?['videos']).map(Video.fromJson).nonNulls.toList();
+    final when = asInt(m?['at']);
+    f
+      ..videos = asList(m?['videos']).map(Video.fromJson).nonNulls.toList()
+      ..at = when == null ? null : DateTime.fromMillisecondsSinceEpoch(when);
     if (asMap(store.read('mine')) case final m?) {
       final at = asInt(m['at']);
       final f = lists[FeedKind.mine]!
@@ -191,9 +194,11 @@ class Feeds extends ChangeNotifier {
     }
     var l = found.values.toList()..sort((a, b) => (b.at ?? DateTime(2000)).compareTo(a.at ?? DateTime(2000)));
     if (l.length > 600) l = l.sublist(0, 600);
+    final at = DateTime.now().millisecondsSinceEpoch;
     store.write(
       'feed',
       () => {
+        'at': at,
         'videos': [for (final v in l) v.toJson()],
       },
     );

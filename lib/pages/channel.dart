@@ -8,6 +8,7 @@ import '../core/say.dart';
 import '../data/rules.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
+import '../ui/linked.dart';
 import '../ui/menu.dart';
 import '../ui/pieces.dart';
 import '../ui/sheets.dart';
@@ -35,6 +36,9 @@ class _Shelf {
   Map<String, String> sorts = const {};
   String sort = '';
   bool busy = false, asked = false;
+
+  /// Goes up when another order is wanted. What an older question still brings is not wanted any more.
+  int turn = 0;
   Failure? failure;
 }
 
@@ -59,20 +63,23 @@ class _ChannelPageState extends State<ChannelPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  Future<void> _run(_Shelf s, Future<void> Function() f) async {
-    if (s.busy || !mounted) return;
+  Future<void> _run(_Shelf s, Future<void> Function(bool Function() still) f, {bool fresh = false}) async {
+    if (s.busy && !fresh || !mounted) return;
+    final turn = ++s.turn;
     setState(() {
+      if (fresh) s.items.clear();
       s
         ..busy = true
         ..failure = null;
     });
     try {
-      await f();
+      await f(() => turn == s.turn);
     } on Failure catch (e) {
-      s.failure = e;
+      if (turn == s.turn) s.failure = e;
     } on Object catch (e) {
-      s.failure = Failure('This channel does not want to load.', why: '$e');
+      if (turn == s.turn) s.failure = Failure('This channel does not want to load.', why: '$e');
     }
+    if (turn != s.turn) return;
     s.busy = false;
     if (mounted) setState(() {});
   }
@@ -80,7 +87,7 @@ class _ChannelPageState extends State<ChannelPage> {
   Future<void> _load() {
     final s = _s, tab = _tab;
     s.asked = true;
-    return _run(s, () async {
+    return _run(s, (still) async {
       final app = context.app;
       if (_c.id.isEmpty && widget.of != null) {
         final c = await app.faces.find(widget.of!);
@@ -90,6 +97,7 @@ class _ChannelPageState extends State<ChannelPage> {
       final r = await app.yt.channel(_c.id, tab: tab);
       _c = r.channel;
       app.faces.learn(_c.id, _c.avatar, sure: true);
+      if (!still()) return;
       s
         ..sorts = r.sorts
         ..sort = r.sorts.keys.firstOrNull ?? ''
@@ -101,13 +109,26 @@ class _ChannelPageState extends State<ChannelPage> {
 
   Future<void> _more(String token, {bool fresh = false}) {
     final s = _s;
-    if (fresh) s.items.clear();
-    return _run(s, () async {
+    return _run(s, fresh: fresh, (still) async {
       final p = await context.app.yt.more(token, of: _c);
+      if (!still()) return;
+      final have = {for (final v in s.items.whereType<Video>()) v.id};
+      final new_ = p.items.where((i) => i is! Video || have.add(i.id)).toList();
       s
-        ..items.addAll(p.items)
-        ..next = p.next;
+        ..items.addAll(new_)
+        ..next = new_.isEmpty ? null : p.next;
     });
+  }
+
+  void _retry(_Shelf s) {
+    final sort = s.sorts[s.sort];
+    if (s.items.isNotEmpty && s.next != null) {
+      _more(s.next!);
+    } else if (s.items.isEmpty && sort != null) {
+      _more(sort, fresh: true);
+    } else {
+      _load();
+    }
   }
 
   void _open(ChannelTab t) {
@@ -174,16 +195,8 @@ class _ChannelPageState extends State<ChannelPage> {
             // The tab "Shorts" was opened on purpose, so they are shown there.
             final videos = _tab == ChannelTab.shorts ? s.items.whereType<Video>().toList() : r.show;
             final lists = s.items.whereType<ListInfo>().toList();
-            return NotificationListener<ScrollNotification>(
-              onNotification: (n) {
-                if (n.metrics.axis == Axis.vertical &&
-                    n.metrics.extentAfter < 900 &&
-                    s.next != null &&
-                    !s.busy &&
-                    s.failure == null)
-                  _more(s.next!);
-                return false;
-              },
+            return NearEnd(
+              onNear: () => s.next != null && !s.busy && s.failure == null ? _more(s.next!) : null,
               child: CustomScrollView(
                 controller: _scroll,
                 slivers: [
@@ -251,7 +264,7 @@ class _ChannelPageState extends State<ChannelPage> {
                           ),
                         SliverToBoxAdapter(
                           child: s.failure != null
-                              ? TroubleCard(s.failure!, again: s.items.isEmpty ? _load : () => _more(s.next!))
+                              ? TroubleCard(s.failure!, again: () => _retry(s))
                               : s.busy || !s.asked
                               ? s.items.isNotEmpty
                                     ? const Waiting()

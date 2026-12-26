@@ -1,23 +1,22 @@
 import 'dart:async';
+import 'dart:math';
 
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
-import '../core/failure.dart';
 import '../core/say.dart';
 import '../data/rules.dart';
+import '../player/ctl.dart';
 import '../ui/app.dart';
 import '../ui/bits.dart';
 import '../ui/brand.dart';
 import '../ui/download.dart';
+import '../ui/linked.dart';
 import '../ui/menu.dart';
-import '../ui/sheets.dart';
-import '../youtube/captions.dart';
-import '../youtube/links.dart';
+import '../ui/talk.dart';
+import '../ui/words.dart';
+import '../youtube/extras.dart' show PartKind;
 import '../youtube/models.dart';
-
-enum Beside { comments, next, parts, words }
 
 /// Everything below or beside the video.
 class WatchBody extends StatefulWidget {
@@ -30,15 +29,29 @@ class WatchBody extends StatefulWidget {
 }
 
 class _WatchBodyState extends State<WatchBody> {
-  Beside? _tab;
   String? _of;
-  final _scroll = ScrollController();
+  final _scroll = ScrollController(), _follow = Following(), _tabs = GlobalKey();
+  late final Ctl _ctl = context.app.ctl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl.look.addListener(_look);
+  }
 
   @override
   void dispose() {
+    _ctl.look.removeListener(_look);
     _scroll.dispose();
     super.dispose();
   }
+
+  /// Somebody wants to see what stands below the video, so it comes up.
+  void _look() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final c = _tabs.currentContext;
+    if (c == null || !c.mounted) return;
+    unawaited(Scrollable.ensureVisible(c, duration: context.yfCalm ? Duration.zero : YfMotion.standard));
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -50,14 +63,13 @@ class _WatchBodyState extends State<WatchBody> {
         if (v == null) return const SizedBox();
         if (_of != v.id) {
           _of = v.id;
-          _tab = null;
           if (_scroll.hasClients)
             WidgetsBinding.instance.addPostFrameCallback((_) => _scroll.hasClients ? _scroll.jumpTo(0) : null);
         }
-        final tab = _tab ?? (v.mine ? (ctl.lines.isEmpty ? Beside.next : Beside.words) : Beside.comments);
+        final tab = ctl.tab ?? (v.mine ? (ctl.lines.isEmpty ? Beside.next : Beside.words) : Beside.comments);
         final pad = EdgeInsets.fromLTRB(20, 14, 20, 40 + MediaQuery.paddingOf(context).bottom);
-        final facts = _Facts(v);
-        final tabs = _Tabs(value: tab, onChanged: (t) => setState(() => _tab = t));
+        final facts = Facts(v);
+        final tabs = _Tabs(key: _tabs, value: tab, onChanged: (t) => setState(() => ctl.tab = t));
         final slivers = [
           if (widget.only != false) SliverToBoxAdapter(child: facts),
           if (widget.only == null) const SliverToBoxAdapter(child: SizedBox(height: 14)),
@@ -65,20 +77,148 @@ class _WatchBodyState extends State<WatchBody> {
             SliverToBoxAdapter(child: tabs),
             const SliverToBoxAdapter(child: SizedBox(height: 14)),
             switch (tab) {
-              Beside.words => _Words(key: ValueKey('w${v.id}'), scroll: _scroll),
-              Beside.parts => const _Parts(),
-              Beside.comments => _Comments(key: ValueKey('c${v.id}')),
-              Beside.next => const _Next(),
+              Beside.words => WordsList(key: ValueKey('w${v.id}'), scroll: _scroll, follow: _follow),
+              Beside.parts => const PartsList(),
+              Beside.next => const NextList(),
+              Beside.comments || Beside.about => TalkList(v),
             },
           ],
         ];
-        return SizedBox.expand(
-          child: CustomScrollView(
-            controller: _scroll,
-            slivers: [
-              SliverPadding(
-                padding: widget.only == null ? pad : EdgeInsets.fromLTRB(14, 14, 14, pad.bottom),
-                sliver: SliverMainAxisGroup(slivers: slivers),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                SliverPadding(
+                  padding: widget.only == null ? pad : EdgeInsets.fromLTRB(14, 14, 14, pad.bottom),
+                  sliver: SliverMainAxisGroup(slivers: slivers),
+                ),
+              ],
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 16 + MediaQuery.paddingOf(context).bottom,
+              child: Center(child: BackToNow(_follow)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// What can be opened beside the video on the whole screen. The video stays, only smaller.
+class BesidePanel extends StatefulWidget {
+  const BesidePanel(this.what, {super.key});
+  final Beside what;
+  @override
+  State<BesidePanel> createState() => _BesidePanelState();
+}
+
+class _BesidePanelState extends State<BesidePanel> {
+  // One for each, so that every list keeps its own place.
+  final _scrolls = {for (final b in Beside.values) b: ScrollController()};
+  final _follow = Following(), _names = ScrollController();
+  static const _order = [Beside.parts, Beside.next, Beside.comments, Beside.words, Beside.about];
+
+  @override
+  void initState() {
+    super.initState();
+    _show(jump: true);
+  }
+
+  @override
+  void didUpdateWidget(BesidePanel old) {
+    super.didUpdateWidget(old);
+    if (old.what != widget.what) _show();
+  }
+
+  /// There is not always room for all names. The chosen one is always seen.
+  void _show({bool jump = false}) => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted || !_names.hasClients) return;
+    final to = _names.position.maxScrollExtent * _order.indexOf(widget.what) / (_order.length - 1);
+    if (jump || context.yfCalm) return _names.jumpTo(to);
+    unawaited(_names.animateTo(to, duration: YfMotion.standard, curve: YfMotion.curve));
+  });
+
+  @override
+  void dispose() {
+    for (final s in _scrolls.values) {
+      s.dispose();
+    }
+    _names.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app, ctl = app.ctl, p = context.yf;
+    return ListenableBuilder(
+      listenable: Listenable.merge([ctl, app.lib]),
+      builder: (context, _) {
+        final v = ctl.video;
+        if (v == null) return const SizedBox();
+        final what = widget.what, scroll = _scrolls[what]!;
+        return ColoredBox(
+          color: p.bg,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _names,
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(left: 14, right: 6),
+                        child: YfChips<Beside>(
+                          value: what,
+                          choices: [
+                            if (!v.mine) const YfChoice(Beside.parts, 'Parts'),
+                            const YfChoice(Beside.next, 'Next'),
+                            if (!v.mine) const YfChoice(Beside.comments, 'Comments'),
+                            const YfChoice(Beside.words, 'Words'),
+                            if (!v.mine) const YfChoice(Beside.about, 'About'),
+                          ],
+                          onChanged: ctl.lookAt,
+                        ),
+                      ),
+                    ),
+                    YfIconButton(icon: Ph.x, label: 'Close', onTap: ctl.closeBeside),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CustomScrollView(
+                      key: ValueKey((v.id, what)),
+                      controller: scroll,
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            14,
+                            8,
+                            14,
+                            24 + MediaQuery.paddingOf(context).bottom + MediaQuery.viewInsetsOf(context).bottom,
+                          ),
+                          sliver: switch (what) {
+                            Beside.words => WordsList(scroll: scroll, follow: _follow, alone: true),
+                            Beside.parts => PartsList(scroll: scroll),
+                            Beside.next => const NextList(width: 116),
+                            Beside.comments => TalkList(v),
+                            Beside.about => SliverToBoxAdapter(child: Facts(v, open: true)),
+                          },
+                        ),
+                      ],
+                    ),
+                    Positioned(left: 0, right: 0, bottom: 16, child: Center(child: BackToNow(_follow))),
+                  ],
+                ),
               ),
             ],
           ),
@@ -88,21 +228,25 @@ class _WatchBodyState extends State<WatchBody> {
   }
 }
 
-class _Facts extends StatefulWidget {
-  const _Facts(this.v);
+/// What a video is called, what the channel wrote, and everything that can be done with it.
+class Facts extends StatefulWidget {
+  const Facts(this.v, {super.key, this.open = false});
   final Video v;
+
+  /// With the whole description from the start.
+  final bool open;
   @override
-  State<_Facts> createState() => _FactsState();
+  State<Facts> createState() => _FactsState();
 }
 
-class _FactsState extends State<_Facts> {
-  bool _more = false;
+class _FactsState extends State<Facts> {
+  late bool _more = widget.open;
 
   @override
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app, ctl = app.ctl, lib = app.lib, v = widget.v, a = ctl.about;
     final title = app.rules.title(v), loud = title != v.title;
-    final text = a?.text ?? ctl.stream?.text ?? '';
+    final text = ctl.text;
     final on = lib.isFollowing(v.channelId);
     final facts = [
       if (v.views != null) v.live ? '${count(v.views!)} watching' : views(v.views!),
@@ -392,7 +536,7 @@ class _Fetch extends StatelessWidget {
 
 /// Comments and words stand apart, each behind a thin line. What comes next and the parts belong together.
 class _Tabs extends StatelessWidget {
-  const _Tabs({required this.value, required this.onChanged});
+  const _Tabs({super.key, required this.value, required this.onChanged});
   final Beside value;
   final ValueChanged<Beside> onChanged;
   static const _names = {
@@ -432,7 +576,7 @@ class _Tabs extends StatelessWidget {
               ),
               for (final at in [x[1] - gap / 2, x[3] - gap / 2])
                 Positioned(left: at - 0.6, top: 11, bottom: 11, child: const _Line()),
-              for (final b in Beside.values)
+              for (final b in _names.keys)
                 Positioned(
                   left: x[b.index],
                   width: w[b.index],
@@ -508,202 +652,49 @@ class _Actions extends StatelessWidget {
   }
 }
 
-/// A text in which times jump, and links and names open.
-class LinkedText extends StatefulWidget {
-  const LinkedText(this.text, {super.key, this.style});
-  final String text;
-  final TextStyle? style;
+/// The chapters with their pictures, and what people marked. The one that plays is marked, and a tap jumps.
+class PartsList extends StatefulWidget {
+  const PartsList({super.key, this.scroll});
+
+  /// Of a list that has nothing above it. Then it opens at the chapter that plays.
+  final ScrollController? scroll;
   @override
-  State<LinkedText> createState() => _LinkedTextState();
+  State<PartsList> createState() => _PartsListState();
 }
 
-class _LinkedTextState extends State<LinkedText> {
-  final _taps = <TapGestureRecognizer>[];
-  static final _find = RegExp(r'(https?://[^\s<>"]+)|(?<![\d:])((?:\d{1,2}:)?\d{1,2}:\d{2})(?![\d:])');
-
+class _PartsListState extends State<PartsList> {
   @override
-  void dispose() {
-    for (final t in _taps) {
-      t.dispose();
-    }
-    super.dispose();
+  void initState() {
+    super.initState();
+    if (widget.scroll == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = widget.scroll!, ctl = context.app.ctl, n = _rows(ctl).length;
+      if (!mounted || !c.hasClients || n == 0) return;
+      final p = c.position, i = _rows(ctl).lastIndexWhere((r) => r.kind == null && r.at <= ctl.at + 0.05);
+      // They are all about as high.
+      if (i > 0) p.jumpTo(((p.maxScrollExtent + p.viewportDimension) * i / n - 60).clamp(0, p.maxScrollExtent));
+    });
   }
 
-  Future<void> _open(String url) async {
-    final app = context.app;
-    final g = Goal.of(url);
-    if (g is ToVideo) {
-      await app.ctl.open(
-        Video(id: g.id, title: 'Video'),
-        at: g.at > 0 ? g.at : null,
-      );
-      return;
-    }
-    if (g is ToChannel) {
-      openChannel(context, g.id);
-      return;
-    }
-    // YouTube counts who opens a link through an address of its own. The real one stands inside it.
-    final u = Uri.parse(url);
-    await openOutside(u.path == '/redirect' && u.queryParameters['q'] != null ? Uri.parse(u.queryParameters['q']!) : u);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.yf, ctl = context.app.ctl;
-    for (final t in _taps) {
-      t.dispose();
-    }
-    _taps.clear();
-    TapGestureRecognizer tap(VoidCallback f) {
-      final t = TapGestureRecognizer()..onTap = f;
-      _taps.add(t);
-      return t;
-    }
-
-    final spans = <TextSpan>[];
-    var from = 0;
-    final link = TextStyle(color: p.accentText, fontWeight: FontWeight.w600);
-    for (final m in _find.allMatches(widget.text)) {
-      spans.add(TextSpan(text: widget.text.substring(from, m.start)));
-      if (m[1] != null) {
-        final u = m[1]!.replaceFirst(RegExp(r'[.,)]+$'), '');
-        spans.add(
-          TextSpan(
-            text: u.replaceFirst(RegExp(r'^https?://(www\.)?'), ''),
-            style: link,
-            recognizer: tap(() => _open(u)),
-          ),
-        );
-        spans.add(TextSpan(text: m[1]!.substring(u.length)));
-      } else {
-        final t = readClock(m[2])!.toDouble();
-        spans.add(TextSpan(text: m[2], style: link, recognizer: tap(() => ctl.seek(t))));
-      }
-      from = m.end;
-    }
-    spans.add(TextSpan(text: widget.text.substring(from)));
-    return Text.rich(
-      TextSpan(children: spans),
-      style: (widget.style ?? YfType.body).copyWith(color: p.ink),
-    );
-  }
-}
-
-/// What is said, line by line. It follows the video, and a tap jumps.
-class _Words extends StatefulWidget {
-  const _Words({super.key, required this.scroll});
-  final ScrollController scroll;
-  @override
-  State<_Words> createState() => _WordsState();
-}
-
-class _WordsState extends State<_Words> {
-  String _q = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.yf, ctl = context.app.ctl;
-    if (ctl.lines.isEmpty) {
-      return SliverToBoxAdapter(
-        child: YfEmpty(
-          icon: Ph.closedCaptioning,
-          title: 'No words yet.',
-          detail: ctl.stream?.captions.isEmpty ?? true
-              ? 'Nobody wrote captions for this video, and YouTube has none.'
-              : 'They are on their way.',
+  static List<({double at, String title, double long, PartKind? kind})> _rows(Ctl ctl) {
+    final c = ctl.chapters;
+    return [
+      for (final (i, x) in c.indexed)
+        (
+          at: x.start,
+          title: x.title,
+          long: (i + 1 < c.length ? c[i + 1].start : max(ctl.length, x.start)) - x.start,
+          kind: null,
         ),
-      );
-    }
-    final q = _q.trim().toLowerCase();
-    final lines = q.isEmpty ? ctl.lines : ctl.lines.where((l) => l.text.toLowerCase().contains(q)).toList();
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: YfField(
-              hint: 'Find a word in this video',
-              icon: Ph.magnifyingGlass,
-              onPage: true,
-              onChanged: (t) => setState(() => _q = t),
-            ),
-          ),
-        ),
-        if (lines.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text('Nobody says that in this video.', style: YfType.body.copyWith(color: p.inkSoft)),
-            ),
-          ),
-        SliverList.builder(
-          itemCount: lines.length,
-          itemBuilder: (context, i) => ListenableBuilder(
-            listenable: ctl.engine?.at ?? ctl,
-            builder: (context, child) {
-              final on = identical(lineAt(ctl.lines, ctl.at), lines[i]);
-              return DecoratedBox(
-                decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: BorderRadius.circular(14)),
-                child: child,
-              );
-            },
-            child: YfPress(
-              onTap: () => ctl.seek(lines[i].start),
-              radius: 14,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 52,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(clock(lines[i].start), style: YfType.numberSmall.copyWith(color: p.accentText)),
-                      ),
-                    ),
-                    Expanded(child: _marked(context, lines[i].text.replaceAll('\n', ' '), q)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+      for (final x in ctl.parts) (at: x.start, title: x.kind.title, long: x.end - x.start, kind: x.kind),
+    ]..sort((a, b) => a.at.compareTo(b.at));
   }
-
-  Widget _marked(BuildContext context, String t, String q) {
-    final style = YfType.body.copyWith(color: context.yf.ink);
-    final i = q.isEmpty ? -1 : t.toLowerCase().indexOf(q);
-    if (i < 0) return Text(t, style: style);
-    return Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(text: t.substring(0, i)),
-          TextSpan(
-            text: t.substring(i, i + q.length),
-            style: const TextStyle(backgroundColor: sponsorYellow, color: Color(0xFF121416)),
-          ),
-          TextSpan(text: t.substring(i + q.length)),
-        ],
-      ),
-      style: style,
-    );
-  }
-}
-
-class _Parts extends StatelessWidget {
-  const _Parts();
 
   @override
-  Widget build(BuildContext context) {
-    final p = context.yf, ctl = context.app.ctl;
-    final rows = <(double, String, String?)>[
-      for (final c in ctl.chapters) (c.start, c.title, null),
-      for (final x in ctl.parts) (x.start, x.kind.title, clock(x.end - x.start)),
-    ]..sort((a, b) => a.$1.compareTo(b.$1));
+  Widget build(BuildContext context) => ListenableBuilder(listenable: context.app.ctl, builder: (c, _) => _all(c));
+
+  Widget _all(BuildContext context) {
+    final p = context.yf, ctl = context.app.ctl, rows = _rows(ctl), board = ctl.stream?.storyboard;
     final h = ctl.about?.heat ?? const <double>[];
     var top = 0;
     // The very start is always watched most. That says nothing.
@@ -711,18 +702,22 @@ class _Parts extends StatelessWidget {
       if (top == 0 || h[i] > h[top]) top = i;
     }
     if (rows.isEmpty && h.isEmpty) {
-      return const SliverToBoxAdapter(
-        child: YfEmpty(
-          icon: Ph.listBullets,
-          title: 'It is all one piece.',
-          detail: 'The channel wrote no chapters, and nobody marked a sponsor.',
-        ),
+      return SliverToBoxAdapter(
+        child: ctl.about == null && ctl.aboutFailure == null
+            ? const Waiting()
+            : const YfEmpty(
+                icon: Ph.listBullets,
+                title: 'It is all one piece.',
+                detail: 'The channel wrote no chapters, and nobody marked a sponsor.',
+              ),
       );
     }
-    return SliverList.list(
-      children: [
-        if (top > 0 && ctl.length > 0)
-          Padding(
+    final most = top > 0 && ctl.length > 0;
+    return SliverList.builder(
+      itemCount: rows.length + (most ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (most && i == 0) {
+          return Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: YfCard.rows([
               YfRow(
@@ -732,239 +727,85 @@ class _Parts extends StatelessWidget {
                 onTap: () => ctl.seek(top / h.length * ctl.length),
               ),
             ]),
-          ),
-        for (final (at, title, len) in rows)
-          ListenableBuilder(
-            listenable: ctl.engine?.at ?? ctl,
-            builder: (context, child) => DecoratedBox(
-              decoration: BoxDecoration(
-                color: len == null && ctl.chapter?.start == at ? p.accentSoft : null,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: child,
-            ),
-            child: YfPress(
-              onTap: () => ctl.seek(at),
-              radius: 14,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 62,
-                      child: Text(clock(at), style: YfType.numberSmall.copyWith(color: p.accentText)),
-                    ),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: (len == null ? YfType.strong : YfType.body).copyWith(
-                          color: len == null ? p.ink : p.inkSoft,
-                        ),
-                      ),
-                    ),
-                    if (len != null)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Row(
-                          spacing: 6,
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(color: sponsorYellow, borderRadius: BorderRadius.circular(3)),
-                            ),
-                            Text(len, style: YfType.numberSmall.copyWith(color: p.inkSoft)),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _Comments extends StatefulWidget {
-  const _Comments({super.key});
-  @override
-  State<_Comments> createState() => _CommentsState();
-}
-
-class _CommentsState extends State<_Comments> {
-  final _all = <Comment>[];
-  final _replies = <String, List<Comment>>{};
-  String? _next, _newest, _top;
-  bool _busy = false, _started = false, _byNew = false;
-  Failure? _failure;
-  int _hidden = 0;
-
-  Future<void> _load(String token, {bool fresh = false}) async {
-    if (_busy) return;
-    _busy = true;
-    final app = context.app;
-    if (fresh) {
-      _all.clear();
-      _hidden = 0;
-    }
-    if (mounted) setState(() => _failure = null);
-    try {
-      final p = await app.yt.comments(token);
-      if (!mounted) return;
-      for (final c in p.comments) {
-        if (app.lib.settings.noSpam && Rules.spam(c)) {
-          _hidden++;
-        } else {
-          _all.add(c);
+          );
         }
-      }
-      _next = p.next;
-      _newest ??= p.newestToken;
-    } on Failure catch (e) {
-      _failure = e;
-    } on Object catch (e) {
-      _failure = Failure('The comments do not want to load.', why: '$e');
-    }
-    _busy = false;
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.yf, app = context.app, ctl = app.ctl;
-    final first = ctl.about?.commentsToken;
-    if (first != null && !_started) {
-      _started = true;
-      _top = first;
-      scheduleMicrotask(() => mounted ? _load(first) : null);
-    }
-    if (ctl.about != null && first == null) {
-      return const SliverToBoxAdapter(
-        child: YfEmpty(icon: Ph.chatCircle, title: 'No comments here.', detail: 'The channel turned them off.'),
-      );
-    }
-    return SliverMainAxisGroup(
-      slivers: [
-        if (_newest != null)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: YfChips<bool>(
-                value: _byNew,
-                choices: const [YfChoice(false, 'Best first'), YfChoice(true, 'Newest first')],
-                onChanged: (n) {
-                  setState(() => _byNew = n);
-                  _load(n ? _newest! : _top!, fresh: true);
-                },
-              ),
-            ),
-          ),
-        SliverList.builder(
-          itemCount: _all.length + 1,
-          itemBuilder: (context, i) {
-            if (i < _all.length) return _comment(context, _all[i]);
-            if (_failure != null)
-              return TroubleCard(_failure!, again: () => _load(_next ?? (_byNew ? _newest! : _top!)));
-            if (_next != null && !_busy) scheduleMicrotask(() => mounted && _next != null ? _load(_next!) : null);
-            if (_busy || _next != null || !_started) return const Waiting();
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                _hidden > 0 ? 'That is all. $_hidden with advertising left out.' : 'That is all.',
-                textAlign: TextAlign.center,
-                style: YfType.caption.copyWith(color: p.inkSoft),
+        final r = rows[i - (most ? 1 : 0)];
+        return ListenableBuilder(
+          listenable: ctl.engine?.at ?? ctl,
+          builder: (context, child) {
+            final on = r.kind == null && ctl.chapter?.start == r.at;
+            return Semantics(
+              selected: on,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: on ? p.accentSoft : null, borderRadius: BorderRadius.circular(14)),
+                child: child,
               ),
             );
           },
-        ),
-      ],
-    );
-  }
-
-  Widget _comment(BuildContext context, Comment c, {bool reply = false}) {
-    final p = context.yf, app = context.app;
-    final open = _replies[c.id];
-    return Padding(
-      padding: EdgeInsets.only(bottom: 16, left: reply ? 44 : 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
-        children: [
-          GestureDetector(
-            onTap: c.channelId == null ? null : () => openChannel(context, c.channelId!, name: c.by, avatar: c.avatar),
-            child: Avatar(name: c.by, url: c.avatar, size: reply ? 28 : 34),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 3,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(c.by, style: YfType.strong.copyWith(fontSize: 14, color: c.maker ? p.accentText : p.ink)),
-                    Text(
-                      [if (c.pinned) 'pinned', c.when, if (c.hearted) 'loved by the channel'].join(', '),
-                      style: YfType.caption.copyWith(color: p.inkSoft),
+          child: YfPress(
+            onTap: () => ctl.seek(r.at),
+            radius: 14,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                spacing: 12,
+                children: [
+                  if (board != null)
+                    ClipRRect(borderRadius: BorderRadius.circular(10), child: Still(board, r.at + 1, width: 96)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 3,
+                      children: [
+                        Text(
+                          r.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: (r.kind == null ? YfType.strong : YfType.body).copyWith(
+                            color: r.kind == null ? p.ink : p.inkSoft,
+                          ),
+                        ),
+                        Row(
+                          spacing: 7,
+                          children: [
+                            if (r.kind != null)
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(color: sponsorYellow, borderRadius: BorderRadius.circular(3)),
+                              ),
+                            Text(clock(r.at), style: YfType.numberSmall.copyWith(color: p.accentText)),
+                            if (r.long >= 1)
+                              Text('${clock(r.long)} long', style: YfType.numberSmall.copyWith(color: p.inkSoft)),
+                          ],
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                LinkedText(c.text),
-                Row(
-                  children: [
-                    if (c.likes != null) ...[
-                      Icon(Ph.thumbsUp, size: 15, color: p.inkSoft),
-                      const SizedBox(width: 5),
-                      Text(c.likes!, style: YfType.numberSmall.copyWith(color: p.inkSoft)),
-                      const SizedBox(width: 8),
-                    ],
-                    if (c.repliesToken != null)
-                      TextLink(
-                        open == null ? '${c.replies} ${c.replies == 1 ? 'reply' : 'replies'}' : 'Hide the replies',
-                        onTap: () async {
-                          if (open != null) {
-                            setState(() => _replies.remove(c.id));
-                            return;
-                          }
-                          try {
-                            final r = await app.yt.comments(c.repliesToken!);
-                            if (mounted) setState(() => _replies[c.id] = r.comments);
-                          } on Failure catch (e) {
-                            app.ctl.say(e.say);
-                          }
-                        },
-                      ),
-                  ],
-                ),
-                if (open != null)
-                  for (final r in open)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Transform.translate(
-                        offset: const Offset(-44, 0),
-                        child: _comment(context, r, reply: true),
-                      ),
-                    ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
 /// First what the person put there. What YouTube puts beside it comes below, and never starts by itself unless wanted.
-class _Next extends StatelessWidget {
-  const _Next();
+class NextList extends StatelessWidget {
+  const NextList({super.key, this.width = 148});
+
+  /// Of the pictures. Beside a video there is less room.
+  final double width;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: Listenable.merge([context.app.ctl, context.app.lib]), builder: (c, _) => _all(c));
+
+  Widget _all(BuildContext context) {
     final p = context.yf, app = context.app, lib = app.lib, ctl = app.ctl;
-    final r = app.rules.sift(ctl.about?.related ?? const []);
+    final r = app.rules.sift(ctl.related);
     return SliverMainAxisGroup(
       slivers: [
         if (lib.queue.isNotEmpty) ...[
@@ -974,8 +815,17 @@ class _Next extends StatelessWidget {
               trailing: TextLink(
                 'Clear',
                 onTap: () {
+                  final old = [...lib.queue];
                   lib.queue.clear();
                   lib.save();
+                  ctl.say(
+                    'The queue is empty.',
+                    action: 'Undo',
+                    run: () {
+                      lib.queue.insertAll(0, old);
+                      lib.save();
+                    },
+                  );
                 },
               ),
             ),
@@ -1031,12 +881,25 @@ class _Next extends StatelessWidget {
           ),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 8)),
-        if (ctl.about == null && !(ctl.video?.mine ?? false)) const SliverToBoxAdapter(child: Waiting()),
+        if (ctl.about == null && !(ctl.video?.mine ?? false))
+          SliverToBoxAdapter(
+            child: ctl.aboutFailure == null ? const Waiting() : TroubleCard(ctl.aboutFailure!, again: ctl.askAround),
+          ),
         SliverList.separated(
           itemCount: r.show.length,
-          itemBuilder: (_, i) => VideoRow(r.show[i]),
+          itemBuilder: (_, i) => VideoRow(r.show[i], width: width),
           separatorBuilder: (_, _) => const SizedBox(height: 12),
         ),
+        // Made only when it comes near, and that is the moment to ask for more.
+        if (ctl.moreToCome)
+          SliverList.builder(
+            itemCount: 1,
+            itemBuilder: (_, _) {
+              if (r.show.length >= 60) return Center(child: TextLink('More', onTap: ctl.moreRelated));
+              WidgetsBinding.instance.addPostFrameCallback((_) => ctl.moreRelated());
+              return const Waiting();
+            },
+          ),
         if (r.hidden.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(

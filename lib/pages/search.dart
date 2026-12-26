@@ -38,6 +38,7 @@ class _SearchPageState extends State<SearchPage> {
   Failure? _failure;
   Timer? _wait;
   int _turn = 0;
+  _Topic? _topic;
 
   @override
   void initState() {
@@ -65,17 +66,21 @@ class _SearchPageState extends State<SearchPage> {
     setState(() {});
     _wait?.cancel();
     if (t.trim().isEmpty) {
+      _turn++;
       setState(() {
         _ideas = const [];
         _asked = '';
         _items.clear();
+        _busy = false;
       });
       return;
     }
+    final turn = _turn;
     _wait = Timer(const Duration(milliseconds: 220), () async {
       try {
         final l = await context.app.yt.suggest(t.trim());
-        if (mounted && _c.text == t) setState(() => _ideas = l);
+        // Who has searched already wants the answers, not more ideas.
+        if (mounted && _c.text == t && turn == _turn) setState(() => _ideas = l);
       } on Failure {
         // Search works without ideas.
       }
@@ -116,6 +121,7 @@ class _SearchPageState extends State<SearchPage> {
     final app = context.app, turn = ++_turn;
     setState(() {
       _asked = q;
+      _topic = topic;
       _ideas = const [];
       _items.clear();
       _next = null;
@@ -132,7 +138,7 @@ class _SearchPageState extends State<SearchPage> {
           case ToVideo():
             unawaited(
               app.ctl.open(
-                Video(id: g.id, title: 'Video'),
+                Video(id: g.id, title: ''),
                 at: g.at > 0 ? g.at : null,
               ),
             );
@@ -164,18 +170,22 @@ class _SearchPageState extends State<SearchPage> {
     final t = _next;
     if (t == null || _busy) return;
     final turn = _turn;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
     try {
       final p = await context.app.yt.searchMore(t);
       if (turn != _turn) return;
-      _items.addAll(p.items);
+      final have = {for (final v in _items.whereType<Video>()) v.id};
+      _items.addAll(p.items.where((i) => i is! Video || have.add(i.id)));
       _next = p.items.isEmpty ? null : p.next;
     } on Failure catch (e) {
-      _failure = e;
+      if (turn == _turn) _failure = e;
     } on Object catch (e) {
-      _failure = Failure('The search did not work.', why: '$e');
+      if (turn == _turn) _failure = Failure('The search did not work.', why: '$e');
     }
-    if (mounted) setState(() => _busy = false);
+    if (mounted && turn == _turn) setState(() => _busy = false);
   }
 
   @override
@@ -217,15 +227,8 @@ class _SearchPageState extends State<SearchPage> {
                 final r = app.rules.sift(_items.whereType<Video>());
                 final videos = _all ? _items.whereType<Video>().toList() : r.show;
                 final others = _items.where((i) => i is! Video).toList();
-                return NotificationListener<ScrollNotification>(
-                  onNotification: (n) {
-                    if (n.metrics.axis == Axis.vertical &&
-                        n.metrics.extentAfter < 900 &&
-                        _next != null &&
-                        _failure == null)
-                      _more();
-                    return false;
-                  },
+                return NearEnd(
+                  onNear: () => _next != null && _failure == null ? _more() : null,
                   child: CustomScrollView(
                     slivers: [
                       SliverToBoxAdapter(child: _choices(context)),
@@ -270,7 +273,10 @@ class _SearchPageState extends State<SearchPage> {
                             VideoGrid(count: videos.length, builder: (_, i) => VideoCard(videos[i])),
                             SliverToBoxAdapter(
                               child: _failure != null
-                                  ? TroubleCard(_failure!, again: () => _go(_asked))
+                                  ? TroubleCard(
+                                      _failure!,
+                                      again: _items.isEmpty ? () => _go(_asked, topic: _topic) : _more,
+                                    )
                                   : _busy
                                   ? _items.isEmpty
                                         ? const Holes()

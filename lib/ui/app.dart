@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' show MediaKit;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -15,6 +16,7 @@ import '../data/feed.dart';
 import '../data/library.dart';
 import '../data/rules.dart';
 import '../data/saver.dart';
+import '../data/talk.dart';
 import '../player/apple.dart';
 import '../player/ctl.dart';
 import '../player/engine.dart';
@@ -58,6 +60,7 @@ class App {
       Directory(p.join(data.path, 'videos')),
       codecs: () => ctl.engine?.codecs ?? (onApple ? const ['avc1'] : const ['avc1', 'av01']),
       say: (t, {action, run}) => ctl.say(t, action: action, run: run),
+      wifi: () => onApple ? AppleEngine.wifi() : this.device.onWifi(),
     )..findAgain();
     if (Platform.isIOS) {
       var busy = false;
@@ -81,6 +84,7 @@ class App {
     feeds = Feeds(yt, account, lib, store);
     faces = Faces(yt, lib, store);
     rules.owner = faces.owner;
+    talks = Talks(yt, lib);
     pictures = Pictures(this.web, Directory(p.join(cache.path, 'pictures')));
     ctl = Ctl(
       yt: yt,
@@ -107,12 +111,11 @@ class App {
     if (Platform.isLinux || own != null) _keyFile = File(p.join(data.path, 'key'));
     final phone = Platform.isAndroid ? Phone() : null;
     final app = App(data: data, cache: cache, device: phone ?? (Desk.here ? Desk(Store(data)) : null));
-    app.session = await Session.start(cache).timeout(const Duration(seconds: 4), onTimeout: () => null);
-    try {
-      await app.account.load();
-    } on Object catch (e) {
-      debugPrint('account: $e');
-    }
+    // Both at once. Neither needs the other, and the first page waits for them.
+    await Future.wait([
+      Session.start(cache).timeout(const Duration(seconds: 4), onTimeout: () => null).then((s) => app.session = s),
+      app.account.load().catchError((Object e) => debugPrint('account: $e')),
+    ]);
     return app;
   }
 
@@ -131,6 +134,7 @@ class App {
   late final Saver saver;
   late final Feeds feeds;
   late final Faces faces;
+  late final Talks talks;
   late final Pictures pictures;
   late final Ctl ctl;
   final nav = GlobalKey<NavigatorState>();
@@ -183,9 +187,13 @@ class App {
   /// Files that Apple's player reads. Everything else goes to mpv.
   static final _appleFiles = RegExp(r'\.(mp4|m4v|mov|m4a|mp3|aac|wav)$', caseSensitive: false);
 
-  Engine _engine(Video v) => onApple && (v.file == null || _appleFiles.hasMatch(v.file!))
-      ? _apple ??= AppleEngine()
-      : _mpv ??= MpvEngine(device: device, session: session, cache: cache);
+  Engine _engine(Video v) =>
+      onApple && (v.file == null || _appleFiles.hasMatch(v.file!)) ? _apple ??= AppleEngine() : _mpv ??= _mpvEngine();
+
+  MpvEngine _mpvEngine() {
+    MediaKit.ensureInitialized();
+    return MpvEngine(device: device, session: session, cache: cache);
+  }
 
   Future<void> erase() async {
     ctl.close();
@@ -193,6 +201,7 @@ class App {
     await lib.erase();
     feeds.forget();
     faces.forget();
+    talks.forget();
     resolver.forget();
     tube.forgetVisitor();
     for (final d in [saver.dir, pictures.dir]) {

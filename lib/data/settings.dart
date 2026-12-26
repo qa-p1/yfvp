@@ -13,6 +13,7 @@ class Settings {
 
   /// What was downloaded last. 0 is only the sound.
   int downloadHeight = 1080;
+  bool downloadWifi = false;
   double speed = 1;
   double holdSpeed = 2;
   int jump = 10;
@@ -24,10 +25,16 @@ class Settings {
   bool resume = true;
   bool nextByItself = false;
   bool heat = true;
+
+  /// The time over the video counts down instead of up.
+  bool timeLeft = false;
   bool hdr = true;
   bool glow = true;
   bool original = true;
   bool perChannel = true;
+
+  /// Loud videos are turned down to where the others are.
+  bool even = true;
   double level = 1;
 
   // Captions
@@ -35,6 +42,9 @@ class Settings {
   String captionLang = 'en';
   double captionSize = 16;
   bool captionBox = true;
+
+  /// YouTube translates them when there are none in that language.
+  bool captionInto = false;
 
   // SponsorBlock
   final Map<PartKind, PartDo> parts = {
@@ -75,6 +85,7 @@ class Settings {
     'quality': quality,
     'qualityMobile': qualityMobile,
     'downloadHeight': downloadHeight,
+    'downloadWifi': downloadWifi,
     'speed': speed,
     'holdSpeed': holdSpeed,
     'jump': jump,
@@ -86,15 +97,18 @@ class Settings {
     'resume': resume,
     'nextByItself': nextByItself,
     'heat': heat,
+    'timeLeft': timeLeft,
     'hdr': hdr,
     'glow': glow,
     'original': original,
     'perChannel': perChannel,
+    'even': even,
     'level': level,
     'captions': captions,
     'captionLang': captionLang,
     'captionSize': captionSize,
     'captionBox': captionBox,
+    'captionInto': captionInto,
     'parts': {for (final e in parts.entries) e.key.name: e.value.name},
     'noShorts': noShorts,
     'noAi': noAi,
@@ -125,6 +139,7 @@ class Settings {
     quality = get('quality', quality);
     qualityMobile = get('qualityMobile', qualityMobile);
     downloadHeight = get('downloadHeight', downloadHeight);
+    downloadWifi = get('downloadWifi', downloadWifi);
     speed = num_('speed', speed, 0.25, 4);
     holdSpeed = num_('holdSpeed', holdSpeed, 1.25, 4);
     jump = get('jump', jump).clamp(5, 60);
@@ -136,15 +151,18 @@ class Settings {
     resume = get('resume', resume);
     nextByItself = get('nextByItself', nextByItself);
     heat = get('heat', heat);
+    timeLeft = get('timeLeft', timeLeft);
     hdr = get('hdr', hdr);
     glow = get('glow', glow);
     original = get('original', original);
     perChannel = get('perChannel', perChannel);
+    even = get('even', even);
     level = num_('level', level, 0, 2);
     captions = get('captions', captions);
     captionLang = get('captionLang', captionLang);
     captionSize = num_('captionSize', captionSize, 10, 40);
     captionBox = get('captionBox', captionBox);
+    captionInto = get('captionInto', captionInto);
     for (final e in (asMap(m['parts']) ?? const {}).entries) {
       final k = PartKind.values.where((k) => k.name == e.key).firstOrNull;
       final d = PartDo.values.where((d) => d.name == e.value).firstOrNull;

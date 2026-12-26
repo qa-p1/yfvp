@@ -31,6 +31,9 @@ final class Player: NSObject {
   private var info: [String: Any] = [:]
   private var artwork = ""
   private var jump = 10.0
+
+  /// Jumps that have not arrived. Until then the player still tells the old place, and the timeline would go back there.
+  private var jumping = 0
   private var limit = CGSize.zero
   private let volume = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 10, height: 10))
   private let routes = AVRoutePickerView(frame: .zero)
@@ -198,6 +201,7 @@ final class Player: NSObject {
       item.observe(\.isPlaybackBufferEmpty) { [weak self] _, _ in DispatchQueue.main.async { self?.state() } },
     ]
     player.defaultRateIfPossible(rate)
+    jumping = 0
     player.replaceCurrentItem(with: item)
     if startAt > 0 { item.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), completionHandler: nil) }
     if wanted { player.playImmediately(atRate: rate) }
@@ -236,11 +240,16 @@ final class Player: NSObject {
   }
 
   private func seek(_ to: Double, exact: Bool) {
+    jumping += 1
     let slack = exact ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
     player.seek(to: CMTime(seconds: max(0, to), preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) {
       [weak self] _ in
-      self?.tick()
-      self?.nowPlaying()
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.jumping = max(0, self.jumping - 1)
+        self.tick()
+        self.nowPlaying()
+      }
     }
   }
 
@@ -261,7 +270,7 @@ final class Player: NSObject {
   private func send(_ m: [String: Any]) { events?(m) }
 
   private func tick() {
-    guard let item = player.currentItem else { return }
+    guard jumping == 0, let item = player.currentItem, item.status == .readyToPlay else { return }
     let t = player.currentTime().seconds
     guard t.isFinite else { return }
     let end = item.loadedTimeRanges.map { $0.timeRangeValue }.first { $0.containsTime(player.currentTime()) }?.end.seconds

@@ -85,6 +85,10 @@ class Library extends ChangeNotifier {
     if (m != null) take(m);
     final h = asList(asMap(store.read('history'))?['seen']);
     _takeSeen(h);
+    // What was watched since the large files were written the last time.
+    final n = asMap(store.read('now'));
+    _takeSeen(asList(n?['seen']));
+    _takeDays(n);
     for (final s in asList(asMap(store.read('saved'))?['videos']).map(SavedVideo.fromJson).nonNulls) {
       saved[s.video.id] = s;
     }
@@ -139,10 +143,14 @@ class Library extends ChangeNotifier {
       final s = asMap(e.value)?['speed'], c = asMap(e.value)?['captions'];
       habits.putIfAbsent(e.key, () => Habit(speed: s is num ? s.toDouble() : null, captions: c is bool ? c : null));
     }
-    for (final e in (asMap(m['days']) ?? const {}).entries) {
+    _takeDays(m);
+  }
+
+  void _takeDays(J? m) {
+    for (final e in (asMap(m?['days']) ?? const {}).entries) {
       if (e.value case final int n when n > (days[e.key] ?? 0)) days[e.key] = n;
     }
-    final s = asInt(m['skippedSeconds']) ?? 0;
+    final s = asInt(m?['skippedSeconds']) ?? 0;
     if (s > skippedSeconds) skippedSeconds = s;
   }
 
@@ -185,13 +193,7 @@ class Library extends ChangeNotifier {
   void save({bool history = false, bool settings = false, bool files = false}) {
     store.write('library', toJson);
     if (settings) store.write('settings', this.settings.toJson);
-    if (history)
-      store.write(
-        'history',
-        () => {
-          'seen': [for (final s in seen.values) s.toJson()],
-        },
-      );
+    if (history) _writeSeen();
     if (files)
       store.write(
         'saved',
@@ -234,6 +236,15 @@ class Library extends ChangeNotifier {
     save();
   }
 
+  /// Back to where it stood.
+  void putBack(List<Video> l, int at, Video v) {
+    if (l.any((x) => x.id == v.id)) return;
+    l.insert(at.clamp(0, l.length), v);
+    save();
+  }
+
+  bool seenAll(Video v) => seen[v.id]?.done ?? false;
+
   Playlist addList(String name) {
     final l = Playlist('l${DateTime.now().microsecondsSinceEpoch}', name.trim(), []);
     lists.insert(0, l);
@@ -258,6 +269,14 @@ class Library extends ChangeNotifier {
       if (open.length > 60) open.removeAt(0);
     }
     save();
+  }
+
+  /// More is known about a video now, such as its name when it came as a bare link.
+  void renew(Video v) {
+    for (final l in [open, later, for (final x in lists) x.videos]) {
+      final i = l.indexWhere((x) => x.id == v.id);
+      if (i >= 0 && l[i].unnamed) l[i] = v;
+    }
   }
 
   void closeTab(String id) {
@@ -285,13 +304,11 @@ class Library extends ChangeNotifier {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   int get today => days[day(DateTime.now())] ?? 0;
 
-  /// Called every few seconds while something plays.
-  void watched(Video v, double pos, int seconds, {bool quiet = true}) {
-    final old = seen.remove(v.id);
-    seen[v.id] = Seen(v.seconds == null && old != null ? old.video : v, DateTime.now(), pos);
-    if (seen.length > 5000) seen.remove(seen.keys.first);
-    final d = day(DateTime.now());
-    days[d] = (days[d] ?? 0) + seconds;
+  /// True when something was watched that only stands in the small file yet.
+  bool _behind = false;
+
+  void _writeSeen() {
+    _behind = false;
     store
       ..write(
         'history',
@@ -299,8 +316,37 @@ class Library extends ChangeNotifier {
           'seen': [for (final s in seen.values) s.toJson()],
         },
       )
-      ..write('library', toJson);
-    if (!quiet) notifyListeners();
+      ..write('now', () => null);
+  }
+
+  /// Puts what was watched into the large files. Done when a video stops, not while it plays.
+  void settle() {
+    if (!_behind) return;
+    _writeSeen();
+    store.write('library', toJson);
+  }
+
+  /// Called every few seconds while something plays. Thousands of videos would be written each time, so only this one is.
+  void watched(Video v, double pos, int seconds, {bool quiet = true}) {
+    final old = seen.remove(v.id);
+    seen[v.id] = Seen(v.seconds == null && old != null ? old.video : v, DateTime.now(), pos);
+    if (seen.length > 5000) seen.remove(seen.keys.first);
+    final d = day(DateTime.now());
+    days[d] = (days[d] ?? 0) + seconds;
+    _behind = true;
+    if (!quiet) {
+      settle();
+      notifyListeners();
+      return;
+    }
+    store.write(
+      'now',
+      () => {
+        'seen': [?seen[v.id]?.toJson()],
+        'days': {d: days[d]},
+        'skippedSeconds': skippedSeconds,
+      },
+    );
   }
 
   List<Seen> get history => seen.values.toList().reversed.toList();
@@ -350,6 +396,7 @@ class Library extends ChangeNotifier {
     saved.clear();
     aiChannels.clear();
     skippedSeconds = 0;
+    _behind = false;
     settings.take(Settings().toJson());
     notifyListeners();
   }
@@ -367,6 +414,7 @@ class SavedVideo {
     this.bytes = 0,
     this.done = false,
     this.text = '',
+    this.loudness,
   });
   final Video video;
   final DateTime at;
@@ -381,6 +429,9 @@ class SavedVideo {
   int bytes;
   bool done;
   String text;
+
+  /// How much louder than others it is, as YouTube measured it.
+  double? loudness;
 
   bool get onlySound => height == 0;
 
@@ -430,6 +481,7 @@ class SavedVideo {
     'height': height,
     if (folder) 'folder': true,
     'text': text,
+    'loudness': ?loudness,
   };
 
   static SavedVideo? fromJson(Object? o) {
@@ -446,6 +498,7 @@ class SavedVideo {
       height: asInt(m['height']) ?? 1080,
       folder: m['folder'] == true,
       text: asStr(m['text']) ?? '',
+      loudness: m['loudness'] is num ? (m['loudness']! as num).toDouble() : null,
     );
   }
 }

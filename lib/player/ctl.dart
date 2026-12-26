@@ -9,6 +9,7 @@ import '../core/failure.dart';
 import '../core/say.dart';
 import '../core/web.dart';
 import '../ui/web_image.dart';
+import '../data/files.dart';
 import '../data/library.dart';
 import '../data/rules.dart';
 import '../data/settings.dart';
@@ -16,6 +17,7 @@ import '../youtube/account.dart';
 import '../youtube/captions.dart';
 import '../youtube/extras.dart';
 import '../youtube/models.dart';
+import '../youtube/parse.dart' show chaptersIn;
 import '../youtube/resolver.dart';
 import '../youtube/youtube.dart';
 import 'engine.dart';
@@ -32,6 +34,9 @@ class Note {
 
 enum Sleep { off, end, time }
 
+/// What stands below or beside a video. The facts are a page of their own only on the whole screen.
+enum Beside { comments, next, parts, words, about }
+
 /// Everything about the video that is on: what plays, what comes next, what is skipped, how fast, how long still.
 /// The screens only show it and pass on what a finger did.
 class Ctl extends ChangeNotifier {
@@ -46,7 +51,9 @@ class Ctl extends ChangeNotifier {
     required this.saver,
     required this.account,
     required this.makeEngine,
-  });
+  }) {
+    lib.addListener(_aroundButtons);
+  }
 
   final YouTube yt;
   final Resolver resolver;
@@ -69,10 +76,22 @@ class Ctl extends ChangeNotifier {
   Caption? caption;
   Failure? failure;
 
+  /// Why nothing is known about the video beside itself: no comments, no chapters, nothing that comes next.
+  Failure? aboutFailure;
+
+  /// The captions are translated into this language.
+  String? captionInto;
+
   /// The watch page is open. When it is not, the video plays on as a small bar.
   bool shown = false;
   bool loading = false;
   bool full = false;
+
+  /// What is open beside the video on the whole screen, and what is chosen below it on its page.
+  Beside? beside, tab;
+
+  /// Goes up when somebody wants to see what stands below the video.
+  final look = ValueNotifier<int>(0);
   bool fill = false;
   bool listening = false;
   bool locked = false;
@@ -94,8 +113,25 @@ class Ctl extends ChangeNotifier {
 
   /// A part that could be skipped, with a button because the person wants to be asked.
   final offer = ValueNotifier<Part?>(null);
+
+  /// What plays after this one. It is shown in the last seconds, with a way to stay here.
+  final coming = ValueNotifier<Video?>(null);
+  static const _soon = 8;
+  bool _stay = false;
+
   final before = <Video>[];
-  Timer? _noteTimer, _clock;
+  Timer? _noteTimer, _clock, _net;
+
+  /// Where this video begins, for as long as the player still holds the one before it.
+  double _start = 0;
+  bool _there = false;
+
+  /// The person wants it to play. A player that broke does not know that any more.
+  bool _wanted = true;
+
+  /// What broke while it was still opening.
+  String? _late;
+  String? _limitSaid;
   final _skipped = <Part>{};
   int _turn = 0;
   int _sinceSave = 0;
@@ -103,11 +139,47 @@ class Ctl extends ChangeNotifier {
   bool _calledIt = false;
   DateTime? _started;
 
-  double get at => engine?.at.value ?? 0;
-  double get length => max(engine?.length.value ?? 0, video?.seconds?.toDouble() ?? 0);
+  double get at => _there ? engine?.at.value ?? 0 : _start;
+  double get length => max(_there ? engine?.length.value ?? 0 : 0, video?.seconds?.toDouble() ?? 0);
   bool get playing => engine?.playing.value ?? false;
   Settings get set => lib.settings;
-  List<Chapter> get chapters => about?.chapters ?? const [];
+
+  /// It is over, and nothing followed.
+  bool get over => !playing && !loading && video != null && !video!.live && length > 0 && at > length - 0.8;
+
+  /// From the page of the video, or out of its description as long as that has not come, or without internet.
+  List<Chapter> get chapters => about == null ? _written : about!.chapters;
+  List<Chapter> _written = const [];
+
+  /// What YouTube puts beside it. It goes on when somebody reads to its end.
+  List<Video> get related => _more.isEmpty ? about?.related ?? const [] : [...about!.related, ..._more];
+  final _more = <Video>[];
+  String? _relatedNext;
+  bool _asking = false;
+  bool get moreToCome => _relatedNext != null;
+
+  Future<void> moreRelated() async {
+    final t = _relatedNext, turn = _turn;
+    if (t == null || _asking) return;
+    _asking = true;
+    try {
+      final p = await yt.moreRelated(t);
+      if (turn != _turn) return;
+      final have = {video?.id, for (final v in related) v.id};
+      final fresh = p.videos.where((v) => have.add(v.id)).toList();
+      _more.addAll(fresh);
+      _relatedNext = fresh.isEmpty ? null : p.next;
+    } on Object {
+      // What is there is enough.
+      if (turn == _turn) _relatedNext = null;
+    } finally {
+      _asking = false;
+      if (turn == _turn) notifyListeners();
+    }
+  }
+
+  /// What the channel wrote below it.
+  String get text => about?.text ?? stream?.text ?? lib.saved[video?.id]?.text ?? '';
   double get now => holding ?? speed;
 
   Chapter? get chapter => chapters.where((c) => c.start <= at + 0.05).lastOrNull;
@@ -125,15 +197,29 @@ class Ctl extends ChangeNotifier {
     if (old != null && old.id != v.id) before.add(old);
     if (before.length > 50) before.removeAt(0);
     _save();
+    lib.settle();
     final turn = ++_turn;
     video = v;
     stream = null;
     about = null;
+    aboutFailure = null;
     votes = null;
     parts = const [];
     lines = const [];
     caption = null;
+    captionInto = null;
     failure = null;
+    _written = const [];
+    _more.clear();
+    _relatedNext = null;
+    beside = tab = null;
+    _there = false;
+    _size = Size.zero;
+    _wanted = true;
+    _late = null;
+    _stay = false;
+    coming.value = null;
+    _net?.cancel();
     repeat = false;
     from = to = null;
     holding = null;
@@ -149,12 +235,13 @@ class Ctl extends ChangeNotifier {
     lib.queue.removeWhere((x) => x.id == v.id);
     if (!v.short) lib.openTab(v);
     lib.setDirtyQueue();
+    final s = lib.seen[v.id];
+    final start = _start =
+        at ?? (set.resume && s != null && !s.done && !v.live && s.pos > 10 ? max(0.0, s.pos - 2) : 0.0);
     notifyListeners();
     await engine?.pause();
     if (turn != _turn) return;
 
-    final s = lib.seen[v.id];
-    final start = at ?? (set.resume && s != null && !s.done && !v.live && s.pos > 10 ? max(0.0, s.pos - 2) : 0.0);
     unawaited(_around(v, turn));
     await _play(v, start, turn);
   }
@@ -186,20 +273,28 @@ class Ctl extends ChangeNotifier {
     return want;
   }
 
-  void _changed() => notifyListeners();
+  void _changed() {
+    if (playing) _wanted = true;
+    if (_there && !(engine?.size.value.isEmpty ?? true)) _size = engine!.size.value;
+    notifyListeners();
+  }
 
   Future<int> _height() async => quality ?? ((await engine?.onWifi() ?? true) ? set.quality : set.qualityMobile);
 
   Future<void> _play(Video v, double start, int turn, {bool play = true}) async {
+    _start = start;
     try {
       final e = _engine(v);
       final saved = lib.saved[v.id];
       final Source src;
       if (v.file case final f?) {
-        src = Source(url: f, start: start, rate: speed, play: play);
-        unawaited(_ownCaptions(f, turn));
+        final now = await stillAt(f);
+        if (turn != _turn) return;
+        src = Source(url: now, start: start, rate: speed, play: play);
+        unawaited(_ownCaptions(now, turn));
       } else if (saved != null && saved.done && (saved.folder || saved.sound != null)) {
         lines = await saver.words(v.id);
+        _written = chaptersIn(saved.text);
         if (saved.folder) {
           src = Source(url: '${await hls.openFolder(saver.folder(v.id))}', start: start, rate: speed, play: play);
         } else if (e.wantsOne) {
@@ -219,18 +314,28 @@ class Ctl extends ChangeNotifier {
         final st = await resolver.resolve(v.id);
         if (turn != _turn) return;
         stream = st;
+        if (!st.live) _written = chaptersIn(st.text);
         video = v = _fuller(v, st.video);
+        lib.renew(v);
         src = await _source(st, e, start, play);
         unawaited(_captions(turn));
       }
       if (turn != _turn) return;
+      _late = null;
+      _there = true;
       await e.open(src);
       if (turn != _turn) return;
       await e.listen(listening);
       await e.fill(fill);
-      await e.volume(set.level);
+      await e.volume(_loud);
+      if (turn != _turn) return;
       loading = false;
       failure = null;
+      if (_late case final why?) {
+        _late = null;
+        _broke(why);
+        return;
+      }
       _started ??= DateTime.now();
       lib.watched(v, start, 0, quiet: false);
       unawaited(_tellSystem(v, turn));
@@ -240,6 +345,7 @@ class Ctl extends ChangeNotifier {
       loading = false;
       failure = f;
       notifyListeners();
+      if (f.kind == Trouble.offline) _whenBack(v, turn);
     } on Object catch (x) {
       if (turn != _turn) return;
       loading = false;
@@ -248,9 +354,24 @@ class Ctl extends ChangeNotifier {
     }
   }
 
+  /// Without internet it looks now and then whether it is there again, and goes on from where it stopped.
+  void _whenBack(Video v, int turn, [int wait = 5]) {
+    _net?.cancel();
+    _net = Timer(Duration(seconds: wait), () async {
+      bool waiting() => turn == _turn && failure?.kind == Trouble.offline && !loading;
+      if (!waiting()) return;
+      try {
+        await resolver.resolve(v.id);
+        if (waiting()) await again(play: _wanted);
+      } on Failure catch (f) {
+        if (waiting() && f.kind == Trouble.offline) _whenBack(v, turn, min(wait * 2, 40));
+      }
+    });
+  }
+
   /// What the list already knew and what the player says, put together.
   static Video _fuller(Video a, Video b) => b.copyWith(
-    title: a.title.isEmpty ? b.title : a.title,
+    title: a.unnamed ? b.title : a.title,
     avatar: a.avatar,
     at: a.at,
     short: a.short,
@@ -301,22 +422,27 @@ class Ctl extends ChangeNotifier {
 
   Future<void> _around(Video v, int turn) async {
     if (v.mine) return;
-    Future<void> get<T>(Future<T> Function() f, void Function(T) put) async {
+    Future<void> get<T>(Future<T> Function() f, void Function(T) put, [void Function(Failure)? lost]) async {
       try {
         final r = await f();
         if (turn != _turn) return;
         put(r);
         notifyListeners();
-      } on Object {
+      } on Object catch (e) {
         // The video plays without it.
+        if (turn != _turn || lost == null) return;
+        lost(e is Failure ? e : Failure('That did not work.', why: '$e'));
+        notifyListeners();
       }
     }
 
     await Future.wait([
       get(() => yt.about(v.id), (a) {
         about = a;
+        _relatedNext = a.relatedNext;
         final x = a.video, now = video!;
         video = now.copyWith(
+          title: now.unnamed && x.title.isNotEmpty ? x.title : null,
           channel: now.channel.isEmpty ? x.channel : null,
           channelId: x.channelId,
           avatar: x.avatar,
@@ -328,10 +454,19 @@ class Ctl extends ChangeNotifier {
           final s = lib.habits[x.channelId]?.speed;
           if (s != null) setSpeed(s, keep: false);
         }
-      }),
+      }, (f) => aboutFailure = f),
       if (set.sponsorBlock && !v.live) get(() => SponsorBlock(web).parts(v.id), (p) => parts = p),
       if (set.dislikes) get(() => loadVotes(web, v.id), (x) => votes = x),
     ]);
+  }
+
+  /// Once more, when it did not come the first time.
+  void askAround() {
+    final v = video;
+    if (v == null || about != null) return;
+    aboutFailure = null;
+    notifyListeners();
+    unawaited(_around(v, _turn));
   }
 
   Future<void> _tellSystem(Video v, int turn) async {
@@ -350,7 +485,15 @@ class Ctl extends ChangeNotifier {
     }
   }
 
-  Future<void> _aroundButtons() async => engine?.around(next: lib.queue.isNotEmpty, previous: before.isNotEmpty);
+  (Engine, bool, bool)? _told;
+  Future<void> _aroundButtons() async {
+    final e = engine;
+    if (e == null || video == null) return;
+    final now = (e, lib.queue.isNotEmpty, before.isNotEmpty);
+    if (now == _told) return;
+    _told = now;
+    await e.around(next: now.$2, previous: now.$3);
+  }
 
   // Captions
 
@@ -365,12 +508,14 @@ class Ctl extends ChangeNotifier {
     final pick = best.lang.split('-').first == set.captionLang
         ? best
         : all.where((c) => !c.auto && c.lang == spoken?.lang).firstOrNull ?? spoken ?? best;
-    await useCaption(pick, turn: turn);
+    final own = pick.lang.split('-').first == set.captionLang;
+    await useCaption(pick, turn: turn, into: set.captionInto && !own ? set.captionLang : null);
   }
 
   Future<void> useCaption(Caption? c, {int? turn, String? into}) async {
     turn ??= _turn;
     caption = c;
+    captionInto = c == null ? null : into;
     if (c == null) {
       lines = const [];
       notifyListeners();
@@ -378,7 +523,11 @@ class Ctl extends ChangeNotifier {
     }
     try {
       final l = await loadCaption(web, c, into: into, agent: stream?.agent ?? '');
-      if (turn != _turn || caption != c) return;
+      if (turn != _turn || caption != c || captionInto != into) return;
+      if (l.isEmpty && into != null) {
+        if (captionsOn) say('YouTube did not translate them.');
+        return await useCaption(c, turn: turn);
+      }
       lines = l;
       notifyListeners();
     } on Failure {
@@ -424,13 +573,16 @@ class Ctl extends ChangeNotifier {
       unawaited(again());
       return;
     }
+    _wanted = true;
     if (length > 0 && at >= length - 0.5) seek(0);
     unawaited(engine?.play());
   }
 
   void pause() {
+    _wanted = false;
     unawaited(engine?.pause());
     _save();
+    lib.settle();
   }
 
   void seek(double to, {bool exact = true}) {
@@ -444,6 +596,7 @@ class Ctl extends ChangeNotifier {
       }
     }
     offer.value = null;
+    if (length - t > _soon) coming.value = null;
     unawaited(engine?.seek(t, exact: exact));
     notifyListeners();
   }
@@ -505,13 +658,33 @@ class Ctl extends ChangeNotifier {
 
   Future<void> setQuality(int? h) async {
     final v = video, st = stream, e = engine;
-    if (v == null || st == null || e == null) return;
+    if (v == null || st == null || e == null || h == quality) return;
+    final old = quality, turn = _turn;
     quality = h;
     notifyListeners();
-    final turn = _turn, was = playing;
-    final src = await _source(st, e, at, was);
-    if (turn == _turn) await e.open(src);
-    await e.listen(listening);
+    try {
+      final src = await _source(st, e, at, playing);
+      if (turn != _turn || quality != h) return;
+      await e.open(src.from(at, play: playing));
+      if (turn == _turn) await e.listen(listening);
+    } on Object catch (x) {
+      debugPrint('quality: $x');
+      if (turn != _turn || quality != h) return;
+      quality = old;
+      say(x is Failure && x.kind == Trouble.offline ? x.say : 'This quality does not work here.');
+      notifyListeners();
+    }
+  }
+
+  /// As loud as the person wants it, less what this video is louder than others.
+  double get _loud {
+    final l = set.even ? stream?.loudness ?? (stream == null ? lib.saved[video?.id]?.loudness : null) ?? 0 : 0;
+    return l > 0 ? set.level * pow(10, -l / 20) : set.level;
+  }
+
+  void setLevel(double l) {
+    lib.set((s) => s.level = l);
+    unawaited(engine?.volume(_loud));
   }
 
   void setListening(bool on) {
@@ -528,12 +701,32 @@ class Ctl extends ChangeNotifier {
 
   void setFull(bool on) {
     full = on;
-    if (!on) locked = false;
+    if (!on) {
+      locked = false;
+      beside = null;
+    }
+    notifyListeners();
+  }
+
+  /// Opens something beside the video on the whole screen, and shows it below the video on its page.
+  void lookAt(Beside b) {
+    if (full) {
+      beside = b;
+    } else {
+      tab = b;
+      look.value++;
+    }
+    notifyListeners();
+  }
+
+  void closeBeside() {
+    beside = null;
     notifyListeners();
   }
 
   void setLocked(bool on) {
     locked = on;
+    if (on) beside = null;
     notifyListeners();
   }
 
@@ -542,6 +735,7 @@ class Ctl extends ChangeNotifier {
     if (!on) {
       full = false;
       locked = false;
+      beside = null;
     }
     notifyListeners();
   }
@@ -593,18 +787,25 @@ class Ctl extends ChangeNotifier {
     if (parts.isNotEmpty && set.sponsorBlock) _checkParts(t);
     final v = video;
     if (v == null) return;
-    // The next one is prepared shortly before it is needed, and only then.
     final left = length - t;
-    if (!v.live &&
-        length > 60 &&
-        left < 25 &&
-        left > 5 &&
-        lib.queue.isNotEmpty &&
-        !lib.queue.first.mine &&
-        !_calledIt) {
+    if (v.live || length < 30 || left > 25) return;
+    final n = goesOn ? upNext : null;
+    // It is prepared shortly before it is needed, and only then.
+    if (left > 5 && n != null && !n.mine && !(lib.saved[n.id]?.done ?? false) && !_calledIt) {
       _calledIt = true;
-      unawaited(resolver.resolve(lib.queue.first.id).then((_) {}, onError: (_) {}));
+      unawaited(resolver.resolve(n.id).then((_) {}, onError: (_) {}));
     }
+    final now = left <= _soon && left > 0 ? n : null;
+    if (coming.value?.id != now?.id) coming.value = now;
+  }
+
+  /// Something may follow by itself when this one is over.
+  bool get goesOn => !_stay && !repeat && from == null && sleep != Sleep.end;
+
+  /// Nothing follows after this one.
+  void stay() {
+    _stay = true;
+    coming.value = null;
   }
 
   void _checkParts(double t) {
@@ -666,9 +867,15 @@ class Ctl extends ChangeNotifier {
       say('Time for a short break. $every minutes are over.', action: 'Go on', run: play);
     }
     final limit = set.dayLimit;
-    if (limit != null && lib.today >= limit * 60 && lib.today - 6 < limit * 60) {
-      pause();
-      say('That was your $limit minutes for today.', action: 'Go on', run: play);
+    // Once a day. Whoever goes on then has decided.
+    final which = '${Library.day(DateTime.now())} $limit';
+    if (limit != null && lib.today >= limit * 60 && _limitSaid != which) {
+      _limitSaid = which;
+      // It was over long before yfvp was opened: then it was said already.
+      if (lib.today - 30 < limit * 60) {
+        pause();
+        say('That was your $limit minutes for today.', action: 'Go on', run: play);
+      }
     }
   }
 
@@ -695,21 +902,20 @@ class Ctl extends ChangeNotifier {
       unawaited(engine?.pause());
       return;
     }
-    if (!next(byItself: true)) unawaited(engine?.pause());
+    if (_stay || !next(byItself: true)) {
+      unawaited(engine?.pause());
+      lib.settle();
+    }
   }
 
   Video? get upNext {
     if (lib.queue.isNotEmpty) return lib.queue.first;
     if (!set.nextByItself) return null;
-    return rules
-        .sift(about?.related ?? const [])
-        .show
-        .where((v) => !(lib.seen[v.id]?.done ?? false) && !v.live)
-        .firstOrNull;
+    return rules.sift(related).show.where((v) => !(lib.seen[v.id]?.done ?? false) && !v.live).firstOrNull;
   }
 
   bool next({bool byItself = false}) {
-    final v = byItself ? upNext : lib.queue.firstOrNull ?? rules.sift(about?.related ?? const []).show.firstOrNull;
+    final v = byItself ? upNext : lib.queue.firstOrNull ?? rules.sift(related).show.firstOrNull;
     if (v == null) return false;
     _lastTold = 0;
     unawaited(open(v, show: false));
@@ -731,7 +937,11 @@ class Ctl extends ChangeNotifier {
   void _broke(String why) {
     final v = video, st = stream;
     debugPrint('player: $why');
-    if (v == null || loading) return;
+    if (v == null) return;
+    if (loading) {
+      _late = why;
+      return;
+    }
     if (v.mine || st == null) {
       failure = Failure('This file does not want to play.', why: why);
       notifyListeners();
@@ -746,17 +956,19 @@ class Ctl extends ChangeNotifier {
     }
     loading = true;
     notifyListeners();
-    unawaited(_play(v, at, _turn));
+    unawaited(_play(v, at, _turn, play: _wanted));
   }
 
-  Future<void> again() async {
+  Future<void> again({bool play = true}) async {
     final v = video;
     if (v == null) return;
+    _net?.cancel();
     failure = null;
     loading = true;
     tries = 0;
+    if (about == null) askAround();
     notifyListeners();
-    await _play(v, at, _turn);
+    await _play(v, at, _turn, play: play);
   }
 
   void _asked(Ask a, double to) {
@@ -785,7 +997,10 @@ class Ctl extends ChangeNotifier {
   }
 
   /// The choices changed, and the system has to know.
-  void choicesChanged() => unawaited(engine?.choices(background: set.background, pip: set.pip, jump: set.jump));
+  void choicesChanged() {
+    unawaited(engine?.choices(background: set.background, pip: set.pip, jump: set.jump));
+    unawaited(engine?.volume(_loud));
+  }
 
   /// All of yfvp is one small window over the others now.
   bool get tiny => (engine?.small.value ?? false) && (engine?.smallIsAll ?? false);
@@ -793,10 +1008,31 @@ class Ctl extends ChangeNotifier {
   void close() {
     if (tiny) unawaited(engine?.setSmall(false));
     _save();
+    lib.settle();
     _turn++;
+    _net?.cancel();
     video = null;
     stream = null;
     about = null;
+    aboutFailure = null;
+    failure = null;
+    loading = false;
+    parts = const [];
+    lines = const [];
+    _more.clear();
+    _relatedNext = null;
+    beside = tab = null;
+    quality = null;
+    repeat = false;
+    from = to = null;
+    offer.value = null;
+    coming.value = null;
+    // A timer for a video that is gone would only surprise later.
+    sleep = Sleep.off;
+    sleepAt = null;
+    _told = null;
+    _there = false;
+    _start = 0;
     shown = false;
     full = false;
     locked = false;
@@ -808,11 +1044,20 @@ class Ctl extends ChangeNotifier {
     notifyListeners();
   }
 
-  Size get size => engine?.size.value ?? Size.zero;
+  /// How large the video is. Empty until it is known, also while the player still holds the one before.
+  Size get size {
+    final s = _there ? engine?.size.value ?? Size.zero : Size.zero;
+    // With another quality the player begins again, but the shape stays.
+    return s.isEmpty ? _size : s;
+  }
+
+  Size _size = Size.zero;
 
   @override
   void dispose() {
+    lib.removeListener(_aroundButtons);
     _clock?.cancel();
+    _net?.cancel();
     _noteTimer?.cancel();
     super.dispose();
   }

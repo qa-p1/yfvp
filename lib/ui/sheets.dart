@@ -112,16 +112,21 @@ Future<void> showPlayerSheet(BuildContext context) {
                 head('Captions'),
                 YfChips<String>(
                   scroll: !context.yfWide,
-                  value: ctl.captionsOn ? ctl.caption?.url ?? '' : '',
+                  value: !ctl.captionsOn ? '' : (ctl.captionInto != null ? 'into' : ctl.caption?.url ?? ''),
                   choices: [
                     const YfChoice('', 'Off'),
                     for (final c in st!.captions)
                       YfChoice(c.url, c.auto && !c.name.contains('auto') ? '${c.name}, by machine' : c.name),
+                    if (!st.captions.any((c) => c.lang.split('-').first == s.captionLang))
+                      YfChoice('into', '${languages[s.captionLang] ?? s.captionLang}, translated'),
                   ],
                   onChanged: (u) {
-                    final c = st.captions.where((c) => c.url == u).firstOrNull;
+                    final into = u == 'into';
+                    final c = into
+                        ? ctl.caption ?? st.captions.first
+                        : st.captions.where((c) => c.url == u).firstOrNull;
                     if ((c != null) != ctl.captionsOn) ctl.toggleCaptions();
-                    if (c != null) ctl.useCaption(c);
+                    if (c != null) ctl.useCaption(c, into: into ? s.captionLang : null);
                   },
                 ),
               ],
@@ -190,8 +195,7 @@ Future<void> showPlayerSheet(BuildContext context) {
                   value: s.level * 100,
                   max: ctl.engine!.loudest * 100,
                   onChanged: (v) {
-                    app.lib.set((s) => s.level = v / 100);
-                    ctl.engine?.volume(v / 100);
+                    ctl.setLevel(v / 100);
                   },
                 ),
             ],

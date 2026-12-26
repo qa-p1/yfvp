@@ -23,6 +23,7 @@ import '../youtube/links.dart';
 import 'app.dart';
 import 'arrivals.dart';
 import 'bits.dart';
+import 'brand.dart';
 import 'glow.dart';
 import 'keyboard_away.dart';
 import 'menu.dart';
@@ -49,6 +50,11 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
 
   /// How far a finger has pulled it up to the whole screen, or down from there.
   late final _lift = AnimationController.unbounded(vsync: this, value: 0);
+
+  /// 1: something stands beside the video on the whole screen.
+  late final _aside = AnimationController(vsync: this, value: 0);
+  Beside _beside = Beside.parts;
+  bool _besideOn = false;
   bool _turning = false, _leftSideways = false;
   Rect? _rest, _told;
   double _away = 0;
@@ -59,6 +65,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   /// The size before yfvp became a small window. The pages keep it, so they are as they were when it is large again.
   Size _size = Size.zero;
   bool _tiny = false, _over = false;
+  late bool _glow = ctl.set.glow;
 
   App get app => context.app;
   Ctl get ctl => app.ctl;
@@ -73,6 +80,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ctl.addListener(_changed);
+      app.lib.addListener(_chosen);
       _directions();
       app.saver.goOn();
     });
@@ -85,6 +93,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     _open.dispose();
     _grow.dispose();
     _lift.dispose();
+    _aside.dispose();
     _search.dispose();
     _keys.dispose();
     super.dispose();
@@ -92,7 +101,10 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.paused || s == AppLifecycleState.inactive) unawaited(app.store.flush());
+    if (s == AppLifecycleState.paused || s == AppLifecycleState.inactive) {
+      app.lib.settle();
+      unawaited(app.store.flush());
+    }
     if (s == AppLifecycleState.resumed) app.saver.goOn();
   }
 
@@ -113,6 +125,12 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   }
 
   bool get _tall => ctl.size.height > ctl.size.width && !ctl.size.isEmpty;
+
+  /// Of the library only the glow matters here.
+  void _chosen() {
+    if (!mounted || ctl.set.glow == _glow) return;
+    setState(() => _glow = ctl.set.glow);
+  }
 
   void _changed() {
     if (!mounted) return;
@@ -147,6 +165,12 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       _directions(justLeft: !_full);
       unawaited(app.device.setFull(_full));
       unawaited(SystemChrome.setEnabledSystemUIMode(_full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge));
+    }
+    if (ctl.beside case final b?) _beside = b;
+    if ((ctl.beside != null) != _besideOn) {
+      _besideOn = ctl.beside != null;
+      // On the way back to the page there is nothing beside the video any more.
+      context.yfCalm || !_full ? _aside.value = _besideOn ? 1 : 0 : _spring(_aside, _besideOn ? 1 : 0);
     }
     if (_full && !_byTurning && !_turning && (ctl.engine?.sideways.value ?? false)) {
       // Held sideways now, so holding it upright again leads back to the page.
@@ -311,6 +335,8 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     if (k == LogicalKeyboardKey.escape) {
       if (ctl.tiny) {
         unawaited(ctl.engine?.setSmall(false));
+      } else if (ctl.beside != null) {
+        ctl.closeBeside();
       } else if (ctl.full) {
         ctl.setFull(false);
       } else if (ctl.shown) {
@@ -329,8 +355,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     }
     void sound(double by) {
       final l = (ctl.set.level + by).clamp(0.0, ctl.engine?.loudest ?? 1.0);
-      app.lib.set((s) => s.level = l);
-      unawaited(ctl.engine?.volume(l));
+      ctl.setLevel(l);
       ctl.say('Sound ${(l * 100).round()}%');
     }
 
@@ -353,8 +378,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       LogicalKeyboardKey.keyP when shift => ctl.previous,
       LogicalKeyboardKey.keyM => () {
         final off = ctl.set.level > 0;
-        app.lib.set((s) => s.level = off ? 0 : 1);
-        unawaited(ctl.engine?.volume(off ? 0 : 1));
+        ctl.setLevel(off ? 0 : 1);
       },
       LogicalKeyboardKey.greater => () => _faster(0.25),
       LogicalKeyboardKey.less => () => _faster(-0.25),
@@ -404,7 +428,9 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
       canPop: false,
       onPopInvokedWithResult: (did, _) {
         if (did) return;
-        if (ctl.full) {
+        if (ctl.beside != null) {
+          ctl.closeBeside();
+        } else if (ctl.full) {
           _toggleFull();
         } else if (ctl.shown) {
           ctl.show(false);
@@ -585,8 +611,15 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
     final page = Rect.fromLTWH(left + (wide ? 14 : 0), top, roomW, wide ? min<double>(roomH, roomW * 9 / 16) : roomH);
     if (s.height > s.width) _rest = page;
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _tellRest() : null);
+    // Beside the video on a wide screen, below it on an upright one.
+    final lying = s.width > s.height;
+    final asideW = (s.width * 0.4).clamp(300.0, 420.0) + pad.right, asideH = s.height * 0.56;
     Rect big() {
-      final r = Rect.lerp(page, Offset.zero & s, _grow.value)!, dy = _lift.value;
+      final a = _aside.value;
+      final whole = lying
+          ? Rect.fromLTWH(0, 0, s.width - asideW * a, s.height)
+          : Rect.fromLTWH(0, 0, s.width, s.height - asideH * a);
+      final r = Rect.lerp(page, whole, _grow.value)!, dy = _lift.value;
       if (dy == 0) return r;
       // Up from the page it grows, down from the whole screen it shrinks, and it always stays under the finger.
       final k = (dy.abs() / (s.height * 0.45)).clamp(0.0, 1.0), scale = dy < 0 ? 1 + k * 0.16 : 1 - k * 0.34;
@@ -696,7 +729,7 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
         ),
       ),
       AnimatedBuilder(
-        animation: Listenable.merge([_open, _grow, _lift]),
+        animation: Listenable.merge([_open, _grow, _lift, _aside]),
         builder: (context, child) {
           final t = full ? 1.0 : _open.value;
           final r = Rect.lerp(small, big(), t)!;
@@ -716,7 +749,46 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
             ),
           );
         },
-        child: _stageOf(wide: wide, mini: !ctl.shown && !_dragging),
+        // The edge of the screen is not beside the video any more then.
+        child: MediaQuery.removePadding(
+          context: context,
+          removeRight: lying && ctl.beside != null,
+          removeBottom: !lying && ctl.beside != null,
+          child: _stageOf(wide: wide, mini: !ctl.shown && !_dragging),
+        ),
+      ),
+      AnimatedBuilder(
+        animation: _aside,
+        builder: (context, child) {
+          final a = _aside.value;
+          if (a < 0.002 || !ctl.full) return const SizedBox();
+          return lying
+              ? Positioned(left: s.width - asideW * a, top: 0, bottom: 0, width: asideW, child: child!)
+              : Positioned(left: 0, right: 0, top: s.height - asideH * a, height: asideH, child: child!);
+        },
+        child: GestureDetector(
+          onHorizontalDragUpdate: lying ? (d) => _aside.value = (_aside.value - d.delta.dx / asideW).clamp(0, 1) : null,
+          onHorizontalDragEnd: lying
+              ? (d) {
+                  final v = d.velocity.pixelsPerSecond.dx;
+                  if (v > 400 || _aside.value < 0.6 && v > -400) {
+                    ctl.closeBeside();
+                  } else {
+                    _spring(_aside, 1);
+                  }
+                }
+              : null,
+          child: Theme(
+            data: darkLook,
+            child: ColoredBox(
+              color: yfvp.dark.bg,
+              child: Padding(
+                padding: EdgeInsets.only(right: lying ? pad.right : 0),
+                child: BesidePanel(_beside),
+              ),
+            ),
+          ),
+        ),
       ),
     ];
   }

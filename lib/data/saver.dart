@@ -21,7 +21,7 @@ typedef Offer = ({int height, int bytes});
 /// Keeps videos on the device, for the plane and the train. Picture and sound stay two files, and the player puts them
 /// together. When YouTube breaks that off, the same pieces that also play in the app are taken one by one.
 class Saver extends ChangeNotifier {
-  Saver(this.web, this.resolver, this.lib, this.dir, {this.codecs = _any, this.say = _quiet});
+  Saver(this.web, this.resolver, this.lib, this.dir, {this.codecs = _any, this.say = _quiet, this.wifi = _yes});
   final Web web;
   final Resolver resolver;
   final Library lib;
@@ -30,12 +30,20 @@ class Saver extends ChangeNotifier {
   /// Kinds of pictures that play on this device.
   final List<String> Function() codecs;
   final void Function(String text, {String? action, void Function()? run}) say;
+
+  /// False on mobile data.
+  final Future<bool> Function() wifi;
+  static Future<bool> _yes() async => true;
   static List<String> _any() => const ['avc1', 'av01'];
   static void _quiet(String t, {String? action, void Function()? run}) {}
 
   /// What is on its way, and how far it is.
   final part = <String, double>{};
   final trouble = <String, Failure>{};
+
+  /// Deleted a moment ago, and still there in case it was a mistake.
+  Set<String> get leaving => _leaving.keys.toSet();
+  final _leaving = <String, Timer>{};
   final _stop = <String>{};
   final _line = <String>[];
   Timer? _retry;
@@ -98,6 +106,26 @@ class Saver extends ChangeNotifier {
     _line.add(id);
     notifyListeners();
     unawaited(_work());
+  }
+
+  /// Deletes it after a moment. Until then [stay] brings it back.
+  void leave(String id) {
+    _leaving[id]?.cancel();
+    _leaving[id] = Timer(const Duration(seconds: 6), () {
+      _leaving.remove(id);
+      unawaited(remove(id));
+    });
+    notifyListeners();
+  }
+
+  void stay(String id) {
+    _leaving.remove(id)?.cancel();
+    notifyListeners();
+  }
+
+  /// With the choice for it, mobile data is left alone.
+  Future<void> _mayGo() async {
+    if (lib.settings.downloadWifi && !await wifi()) throw const Failure('It waits for Wi-Fi.', kind: Trouble.offline);
   }
 
   void _throwAway(String id) {
@@ -173,6 +201,7 @@ class Saver extends ChangeNotifier {
 
   Future<void> _one(SavedVideo s) async {
     final id = s.video.id;
+    await _mayGo();
     await dir.create(recursive: true);
     // From each client first the whole files, then the many pieces the player would also take.
     Failure? last;
@@ -196,6 +225,7 @@ class Saver extends ChangeNotifier {
         await _words(id, st);
         s
           ..text = st.text
+          ..loudness = st.loudness
           ..done = true;
         // The list only knew the title. The player also knows how long it is.
         lib.saved[id] = SavedVideo(
@@ -208,6 +238,7 @@ class Saver extends ChangeNotifier {
           bytes: s.bytes,
           done: true,
           text: s.text,
+          loudness: s.loudness,
         );
         lib.save(files: true);
         return;
@@ -242,6 +273,7 @@ class Saver extends ChangeNotifier {
       try {
         while (have < size) {
           if (_gone(id)) throw const Failure('Stopped.');
+          await _mayGo();
           final from = DateTime.now(), end = min(have + piece, size) - 1;
           final r = await web.send(
             'GET',
@@ -302,6 +334,7 @@ class Saver extends ChangeNotifier {
         if (_gone(id)) return;
         try {
           if (!f.existsSync()) {
+            await _mayGo();
             final r = await web.send('GET', Uri.parse(x.url), headers: agent);
             if (r.statusCode != 200 || r.bodyBytes.isEmpty)
               throw Failure('YouTube broke it off.', why: '${x.name}: ${r.statusCode}');

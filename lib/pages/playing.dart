@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:yf_kit/yf_kit.dart';
 
+import '../core/say.dart';
 import '../data/settings.dart';
 import '../ui/app.dart';
 import '../ui/sheets.dart';
@@ -8,28 +9,6 @@ import 'filters.dart';
 
 class PlayingPage extends StatelessWidget {
   const PlayingPage({super.key});
-
-  static const _langs = {
-    'en': 'English',
-    'hi': 'Hindi',
-    'es': 'Spanish',
-    'pt': 'Portuguese',
-    'fr': 'French',
-    'de': 'German',
-    'ar': 'Arabic',
-    'ru': 'Russian',
-    'ja': 'Japanese',
-    'ko': 'Korean',
-    'id': 'Indonesian',
-    'tr': 'Turkish',
-    'it': 'Italian',
-    'bn': 'Bangla',
-    'ur': 'Urdu',
-    'ta': 'Tamil',
-    'te': 'Telugu',
-    'pa': 'Punjabi',
-    'mr': 'Marathi',
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -88,6 +67,13 @@ class PlayingPage extends StatelessWidget {
                       360: '360p',
                     }, (v) => set((s) => s.qualityMobile = v)),
                     'It starts at once with less and climbs up to this.',
+                  ),
+                  sw(
+                    Ph.downloadSimple,
+                    'Download only on Wi-Fi',
+                    'On mobile data downloads wait',
+                    s.downloadWifi,
+                    (s, v) => s.downloadWifi = v,
                   ),
                 ],
               ),
@@ -179,10 +165,24 @@ class PlayingPage extends StatelessWidget {
                     s.original,
                     (s, v) => s.original = v,
                   ),
+                  sw(
+                    Ph.equalizer,
+                    'All videos equally loud',
+                    'Loud ones are turned down',
+                    s.even,
+                    (s, v) => s.even = v,
+                  ),
                   sw(Ph.closedCaptioning, 'Captions', null, s.captions, (s, v) => s.captions = v),
                   named(
                     'In this language, when there is one',
-                    chips(s.captionLang, _langs, (v) => set((s) => s.captionLang = v)),
+                    chips(s.captionLang, languages, (v) => set((s) => s.captionLang = v)),
+                  ),
+                  sw(
+                    Ph.translate,
+                    'Translate them when there are none',
+                    'YouTube does it, by machine',
+                    s.captionInto,
+                    (s, v) => s.captionInto = v,
                   ),
                   YfSliderRow(
                     icon: Ph.textAa,

@@ -42,9 +42,14 @@ class Store {
     return _last = _last.then((_) async {
       for (final e in now.entries) {
         final f = _file(e.key), t = File('${f.path}.new');
-        await dir.create(recursive: true);
-        await t.writeAsString(jsonEncode(e.value()), flush: true);
-        await t.rename(f.path);
+        try {
+          await dir.create(recursive: true);
+          await t.writeAsString(jsonEncode(e.value()), flush: true);
+          await t.rename(f.path);
+        } on FileSystemException {
+          // No room on the device. It is written with the next change, and the other files are not held up by it.
+          _waiting.putIfAbsent(e.key, () => e.value);
+        }
       }
     });
   }

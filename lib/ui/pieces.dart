@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -80,6 +81,56 @@ class BackdropPage extends StatelessWidget {
   );
 }
 
+/// Says when the end of a list comes near. Also when the list is so short that nobody can scroll it, because rules hid the rest.
+class NearEnd extends StatefulWidget {
+  const NearEnd({super.key, required this.onNear, required this.child});
+  final VoidCallback? onNear;
+  final Widget child;
+  @override
+  State<NearEnd> createState() => _NearEndState();
+}
+
+class _NearEndState extends State<NearEnd> {
+  /// How often it went on without a finger. A list whose every page is hidden must not ask YouTube for ever.
+  int _alone = 0;
+  ScrollPosition? _place;
+
+  /// After every change of the list. One that is too short to scroll never tells that something changed.
+  @override
+  void didUpdateWidget(NearEnd old) {
+    super.didUpdateWidget(old);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final p = _place;
+      if (mounted && p != null && p.context.notificationContext != null && p.hasContentDimensions) {
+        _look(p, finger: false);
+      }
+    });
+  }
+
+  bool _look(ScrollMetrics m, {required bool finger}) {
+    if (m.axis != Axis.vertical || m.extentAfter > 900) return false;
+    if (finger) {
+      _alone = 0;
+    } else if (++_alone > 6) {
+      return false;
+    }
+    widget.onNear?.call();
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<ScrollMetricsNotification>(
+    onNotification: (n) {
+      if (n.depth == 0) _place = Scrollable.maybeOf(n.context)?.position;
+      return _look(n.metrics, finger: false);
+    },
+    child: NotificationListener<ScrollNotification>(
+      onNotification: (n) => _look(n.metrics, finger: true),
+      child: widget.child,
+    ),
+  );
+}
+
 /// A page of the library: a way back, a name, and what is in it.
 class ShelfPage extends StatefulWidget {
   const ShelfPage({
@@ -129,11 +180,8 @@ class _ShelfPageState extends State<ShelfPage> {
                 child: YfTopBar(title: widget.title, actions: widget.actions),
               ),
               Expanded(
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: (n) {
-                    if (n.metrics.axis == Axis.vertical && n.metrics.extentAfter < 900) widget.onEnd?.call();
-                    return false;
-                  },
+                child: NearEnd(
+                  onNear: widget.onEnd,
                   child: CustomScrollView(
                     controller: _c,
                     slivers: [
@@ -155,9 +203,12 @@ class _ShelfPageState extends State<ShelfPage> {
 
 /// The top of a list of videos: its first picture, its name, what is in it, and how to play it.
 class CoverHead extends StatelessWidget {
-  const CoverHead({super.key, required this.title, required this.facts, required this.videos, this.more});
+  const CoverHead({super.key, required this.title, required this.facts, required this.videos, this.more, this.rest});
   final String title, facts;
   final List<Video> videos;
+
+  /// Everything of it, when only a part is there yet.
+  final Future<List<Video>> Function()? rest;
 
   /// Something else that can be done with all of it.
   final Widget? more;
@@ -194,7 +245,7 @@ class CoverHead extends StatelessWidget {
           Text(title, style: YfType.headline.copyWith(color: p.ink)),
           const SizedBox(height: 4),
           Text(facts, style: YfType.body.copyWith(color: p.inkSoft)),
-          if (videos.isNotEmpty) ...[const SizedBox(height: 14), PlayAll(videos)],
+          if (videos.isNotEmpty) ...[const SizedBox(height: 14), PlayAll(videos, rest: rest)],
           ?more,
         ],
       ),
@@ -568,17 +619,27 @@ class SwipeAway extends StatelessWidget {
 
 /// Play all of it, or mixed.
 class PlayAll extends StatelessWidget {
-  const PlayAll(this.videos, {super.key});
+  const PlayAll(this.videos, {super.key, this.rest});
   final List<Video> videos;
+  final Future<List<Video>> Function()? rest;
 
-  void _play(BuildContext context, {bool mixed = false}) {
-    final app = context.app, l = [...videos];
+  Future<void> _play(BuildContext context, {bool mixed = false}) async {
+    final app = context.app, rest = this.rest;
+    // Mixed means all of them, so all have to be there first.
+    if (mixed && rest != null) app.ctl.say('Looking at all of it.');
+    final l = [...mixed && rest != null ? await rest() : videos];
     if (mixed) l.shuffle();
     app.lib.queue
       ..clear()
       ..addAll(l.skip(1));
     app.lib.save();
-    app.ctl.open(l.first);
+    unawaited(app.ctl.open(l.first));
+    if (mixed || rest == null) return;
+    final all = await rest(), have = {for (final v in l) v.id};
+    // Somebody may have gone on to something else by now.
+    if (!l.any((v) => v.id == app.ctl.video?.id)) return;
+    app.lib.queue.addAll(all.where((v) => have.add(v.id)));
+    app.lib.save();
   }
 
   @override

@@ -79,7 +79,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   if (await ask(
                     context,
                     title: 'Forget what you watched?',
-                    text: 'Where you stopped goes too. Playlists and channels stay.',
+                    text: 'Where you stopped and what you searched for go too. Playlists and channels stay.',
                     yes: 'Forget it',
                   ))
                     lib.clearHistory();

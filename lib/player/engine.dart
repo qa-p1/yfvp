@@ -29,6 +29,20 @@ class Source {
   final int width;
   final int height;
   final bool live;
+
+  /// The same from another place.
+  Source from(double start, {required bool play}) => Source(
+    url: url,
+    sound: sound,
+    headers: headers,
+    start: live ? 0 : start,
+    rate: rate,
+    play: play,
+    language: language,
+    width: width,
+    height: height,
+    live: live,
+  );
 }
 
 /// What the lock screen, the headphones or the small window ask for.

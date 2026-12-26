@@ -259,7 +259,7 @@ void main() {
     await start(t);
     double seen() => t
         .widgetList<AnimatedOpacity>(find.descendant(of: find.byType(Stage), matching: find.byType(AnimatedOpacity)))
-        .last
+        .first
         .opacity;
     app.ctl.pause();
     await t.pump(const Duration(seconds: 4));

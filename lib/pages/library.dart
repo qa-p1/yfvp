@@ -113,7 +113,11 @@ class TabsPage extends StatelessWidget {
                                   top: 0,
                                   right: 0,
                                   child: YfPress(
-                                    onTap: () => lib.closeTab(v.id),
+                                    onTap: () {
+                                      final at = lib.open.indexOf(v);
+                                      lib.closeTab(v.id);
+                                      app.ctl.say('Closed.', action: 'Undo', run: () => lib.putBack(lib.open, at, v));
+                                    },
                                     label: 'Close',
                                     child: Padding(
                                       padding: const EdgeInsets.fromLTRB(10, 6, 6, 10),
@@ -363,6 +367,33 @@ class LaterPage extends StatelessWidget {
                     ? 'Nothing waits here'
                     : '${_videos(l.length)}${secs > 0 ? ', ${longTime(secs)}' : ''}',
                 videos: l,
+                more: !l.any(lib.seenAll)
+                    ? null
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: Transform.translate(
+                          offset: const Offset(-8, 6),
+                          child: TextLink(
+                            'Take out what is finished',
+                            onTap: () {
+                              final old = [...l], n = l.where(lib.seenAll).length;
+                              l.removeWhere(lib.seenAll);
+                              lib.save();
+                              app.ctl.say(
+                                '${_videos(n)} taken out.',
+                                action: 'Undo',
+                                run: () {
+                                  final new_ = l.where((v) => !old.any((x) => x.id == v.id)).toList();
+                                  l
+                                    ..clear()
+                                    ..addAll([...new_, ...old]);
+                                  lib.save();
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ),
               ),
             ),
             if (l.isEmpty)
@@ -384,7 +415,7 @@ class LaterPage extends StatelessWidget {
                     label: 'Take out',
                     onGone: () {
                       lib.setLater(v, false);
-                      app.ctl.say('Taken out.', action: 'Undo', run: () => lib.setLater(v, true));
+                      app.ctl.say('Taken out.', action: 'Undo', run: () => lib.putBack(l, i, v));
                     },
                     child: VideoRow(v),
                   );
@@ -407,7 +438,8 @@ class DownloadsPage extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([lib, s]),
       builder: (context, _) {
-        final all = lib.saved.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+        final all = lib.saved.values.where((x) => !s.leaving.contains(x.video.id)).toList()
+          ..sort((a, b) => b.at.compareTo(a.at));
         final done = all.where((x) => x.done).toList(), open = all.where((x) => !x.done).toList();
         return ShelfPage(
           title: '',
@@ -480,7 +512,11 @@ class DownloadsPage extends StatelessWidget {
               itemBuilder: (_, i) => SwipeAway(
                 id: done[i].video.id,
                 label: 'Delete',
-                onGone: () => s.remove(done[i].video.id),
+                onGone: () {
+                  final id = done[i].video.id;
+                  s.leave(id);
+                  app.ctl.say('Deleted from this device.', action: 'Undo', run: () => s.stay(id));
+                },
                 child: VideoRow(
                   done[i].video,
                   line: [
@@ -520,7 +556,8 @@ class FilesShelf extends StatefulWidget {
 }
 
 class _FilesShelfState extends State<FilesShelf> {
-  List<File> _files = const [];
+  /// With how large they are.
+  List<(File, int)> _files = const [];
 
   @override
   void initState() {
@@ -536,7 +573,7 @@ class _FilesShelfState extends State<FilesShelf> {
       if (!phone) return;
       final l = d.listSync(recursive: true).whereType<File>().where((f) => playable.hasMatch(f.path)).toList()
         ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
-      if (mounted) setState(() => _files = l);
+      if (mounted) setState(() => _files = [for (final f in l) (f, f.lengthSync())]);
     } on Object {
       // No such folder: then there are no files.
     }
@@ -576,11 +613,11 @@ class _FilesShelfState extends State<FilesShelf> {
           )
         else
           YfCard.rows([
-            for (final f in _files)
+            for (final (f, n) in _files)
               YfRow(
                 icon: Ph.filmStrip,
                 title: p.basenameWithoutExtension(f.path),
-                detail: '${p.extension(f.path).substring(1).toUpperCase()}, ${size(f.lengthSync())}',
+                detail: '${p.extension(f.path).substring(1).toUpperCase()}, ${size(n)}',
                 onTap: () => app.ctl.open(ownVideo(f.path)),
               ),
           ]),

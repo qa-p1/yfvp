@@ -16,6 +16,7 @@ Free, open source, no account needed, no ads. It runs on Android, iPhone and iPa
 
 - **Fingers:** hold the video for double speed, swipe up to keep it, swipe down to end it. Tap twice to jump, slide to go through the video, pinch to fill the screen, swipe down to make it small.
 - **When you leave:** picture in picture, sound with the screen off, and buttons on the lock screen, headphones and in the car.
+- **Beside the video:** on the whole screen too, chapters with pictures, what comes next, comments, words and the description.
 - **Skipping:** sponsors, intros and "subscribe" parts, marked by the people of SponsorBlock. Chapters, and the part others watched most.
 - **Your feed:** only your real YouTube feed if you sign in, or what is new from your channels, newest first, with an end.
 - **Never see:** Shorts, videos made by AI, members only, words and channels you choose. Every list says how many it left out.
@@ -37,7 +38,7 @@ Take the file for your device from the [releases](https://github.com/qa-p1/yfvp/
 ## How it works
 
 - **Flutter** draws every screen on every device.
-- **No server:** your device asks YouTube directly, only for the video you tap and the next one in the queue.
+- **No server:** your device asks YouTube directly, only for the video you tap and the one that follows it.
 - **On an iPhone** Apple's own player plays the video, so picture in picture, AirPlay and the lock screen work the way they do everywhere. Everything else is played by mpv.
 - **The colours** behind the page come from the small preview pictures of the video.
 

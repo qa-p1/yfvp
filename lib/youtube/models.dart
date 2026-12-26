@@ -43,6 +43,9 @@ class Video {
   final String? tall;
 
   bool get mine => file != null;
+
+  /// It came as a bare link, and nobody said yet what it is called. Earlier versions kept the word itself.
+  bool get unnamed => title.isEmpty || title == 'Video';
   String get thumb => 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
 
   /// Shorts have an upright one.

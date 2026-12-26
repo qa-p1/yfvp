@@ -104,6 +104,36 @@ class _PicState extends State<Pic> {
   }
 }
 
+/// The small picture from one place inside a video. Many of them lie in one large picture, so it is loaded once.
+class Still extends StatelessWidget {
+  const Still(this.board, this.at, {super.key, required this.width});
+  final Storyboard board;
+  final double at, width;
+
+  @override
+  Widget build(BuildContext context) {
+    final f = board.at(at), k = width / board.width, h = board.height * k;
+    return SizedBox(
+      width: width,
+      height: h,
+      child: ClipRect(
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          maxWidth: double.infinity,
+          maxHeight: double.infinity,
+          child: Transform.translate(
+            offset: Offset(-f.col * width, -f.row * h),
+            child: SizedBox(
+              width: width * board.cols,
+              child: Pic(f.url, fit: BoxFit.fitWidth, empty: const SizedBox()),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The round picture of a channel, and its first letter until that has come.
 class Avatar extends StatelessWidget {
   const Avatar({super.key, required this.name, this.url, this.id, this.of, this.size = 40});

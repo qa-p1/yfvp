@@ -183,3 +183,26 @@ const _small = {
   'to',
   'for',
 };
+
+/// Languages for captions, as they are called in English.
+const languages = {
+  'en': 'English',
+  'hi': 'Hindi',
+  'es': 'Spanish',
+  'pt': 'Portuguese',
+  'fr': 'French',
+  'de': 'German',
+  'ar': 'Arabic',
+  'ru': 'Russian',
+  'ja': 'Japanese',
+  'ko': 'Korean',
+  'id': 'Indonesian',
+  'tr': 'Turkish',
+  'it': 'Italian',
+  'bn': 'Bangla',
+  'ur': 'Urdu',
+  'ta': 'Tamil',
+  'te': 'Telugu',
+  'pa': 'Punjabi',
+  'mr': 'Marathi',
+};

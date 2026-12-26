@@ -175,15 +175,18 @@ Future<void> showPlaylists(BuildContext context, Video v) {
 }
 
 class NewList extends StatefulWidget {
-  const NewList({super.key, required this.onNamed, this.focus = false});
+  const NewList({super.key, required this.onNamed, this.focus = false, this.old = ''});
   final bool focus;
+
+  /// The name it has, when it gets another one.
+  final String old;
   final ValueChanged<String> onNamed;
   @override
   State<NewList> createState() => _NewListState();
 }
 
 class _NewListState extends State<NewList> {
-  final _c = TextEditingController();
+  late final _c = TextEditingController(text: widget.old);
 
   void _go() {
     final n = _c.text.trim();
@@ -203,10 +206,10 @@ class _NewListState extends State<NewList> {
     controller: _c,
     autofocus: widget.focus,
     hint: 'Name of a new playlist',
-    icon: Ph.plus,
+    icon: widget.old.isEmpty ? Ph.plus : Ph.pencilSimple,
     onPage: true,
     onSubmitted: (_) => _go(),
-    trailing: YfIconButton(icon: Ph.check, label: 'Make it', onTap: _go),
+    trailing: YfIconButton(icon: Ph.check, label: widget.old.isEmpty ? 'Make it' : 'Keep the name', onTap: _go),
   );
 }
 

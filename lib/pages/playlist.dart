@@ -131,6 +131,66 @@ class _PlaylistPageState extends State<PlaylistPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// All of it. YouTube gives a long one in parts, and here each of them is wanted.
+  Future<List<Video>> _all() async {
+    for (var i = 0; i < 60 && _next != null && mounted; i++) {
+      while (_busy && mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+      if (_next == null || !mounted) break;
+      await _load();
+      if (_failure != null) break;
+    }
+    return [..._videos];
+  }
+
+  bool _keeping = false;
+
+  Future<void> _keep() async {
+    if (_keeping) return;
+    setState(() => _keeping = true);
+    final app = context.app, lib = app.lib, id = 'y${widget.id}';
+    if (_next != null) app.ctl.say('Taking all of it.');
+    final all = await _all(), part = _next != null;
+    final old = lib.lists.where((l) => l.id == id).firstOrNull;
+    if (old == null) {
+      lib.lists.insert(0, Playlist(id, _title ?? 'Playlist', all));
+    } else {
+      final have = {for (final v in old.videos) v.id};
+      old.videos.addAll(all.where((v) => have.add(v.id)));
+    }
+    lib.save();
+    app.ctl.say(
+      part
+          ? 'Only the first ${all.length} came. Try it again later for the rest.'
+          : old == null
+          ? 'It is in your library now.'
+          : 'Your library has all of it.',
+    );
+    if (mounted) setState(() => _keeping = false);
+  }
+
+  void _rename(Playlist l) => openSheet<void>(
+    context,
+    builder: (sheet) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        Text('Another name', style: YfType.heading.copyWith(color: sheet.yf.ink)),
+        NewList(
+          focus: true,
+          old: l.name,
+          onNamed: (n) {
+            l.name = n;
+            context.app.lib.save();
+            Navigator.pop(sheet);
+          },
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = context.yf, app = context.app, lib = app.lib, mine = widget.mine;
@@ -144,6 +204,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
           glow: v.firstOrNull?.thumb,
           onEnd: () => _next != null && !_busy && _failure == null ? _load() : null,
           actions: [
+            if (mine != null) YfIconButton(icon: Ph.pencilSimple, label: 'Another name', onTap: () => _rename(mine)),
             if (mine != null)
               YfIconButton(
                 icon: Ph.trash,
@@ -163,13 +224,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
               )
             else if (v.isNotEmpty)
               YfIconButton(
-                icon: Ph.plus,
+                icon: lib.lists.any((l) => l.id == 'y${widget.id}') ? Ph.check : Ph.plus,
                 label: 'Keep it in my library',
-                onTap: () {
-                  lib.lists.insert(0, Playlist('y${widget.id}', _title ?? 'Playlist', [...v]));
-                  lib.save();
-                  app.ctl.say('It is in your library now.');
-                },
+                onTap: _keep,
               ),
           ],
           slivers: [
@@ -180,6 +237,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ? (mine == null ? '' : 'Empty')
                     : '${v.length}${_next != null ? ' and more' : ''} ${v.length == 1 ? 'video' : 'videos'}${secs > 0 ? ', ${longTime(secs)}' : ''}',
                 videos: v,
+                rest: _next == null ? null : _all,
               ),
             ),
             if (mine != null)

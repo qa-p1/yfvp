@@ -39,7 +39,7 @@ Future<void> arrive(App app, List<String> things, {String? name}) async {
     switch (g) {
       case ToVideo():
         if (videos.isEmpty && g.at > 0) at = g.at;
-        videos.add(Video(id: g.id, title: 'Video'));
+        videos.add(Video(id: g.id, title: ''));
       case ToChannel(:final id):
         return openPageOf(app, ChannelPage(id: id));
       case ToList(:final id):

@@ -129,8 +129,8 @@ class _DownloadState extends State<_Download> {
                 onPage: true,
                 onTap: () {
                   Navigator.pop(context);
-                  app.saver.remove(v.id);
-                  app.ctl.say('Deleted from this device.');
+                  app.saver.leave(v.id);
+                  app.ctl.say('Deleted from this device.', action: 'Undo', run: () => app.saver.stay(v.id));
                 },
               ),
             ] else if (s != null) ...[

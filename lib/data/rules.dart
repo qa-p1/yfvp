@@ -45,12 +45,14 @@ class Rules {
   static bool has(String text, String word) {
     final w = word.trim();
     if (w.isEmpty) return false;
-    return RegExp(
+    return (_words[w] ??= RegExp(
       '(?<![\\p{L}\\p{N}])${RegExp.escape(w)}(?![\\p{L}\\p{N}])',
       caseSensitive: false,
       unicode: true,
-    ).hasMatch(text);
+    )).hasMatch(text);
   }
+
+  static final _words = <String, RegExp>{};
 
   ({List<Video> show, Map<Hidden, int> hidden}) sift(Iterable<Video> all, {bool inChannel = false}) {
     final show = <Video>[], hidden = <Hidden, int>{};
@@ -61,7 +63,11 @@ class Rules {
     return (show: show, hidden: hidden);
   }
 
-  String title(Video v) => lib.settings.calmTitles && !v.mine ? calm(v.title) : v.title;
+  String title(Video v) => v.title.isEmpty
+      ? 'Video'
+      : lib.settings.calmTitles && !v.mine
+      ? calm(v.title)
+      : v.title;
 
   static String say(Map<Hidden, int> h) =>
       h.entries.map((e) => '${e.value} ${e.value == 1 ? e.key.one ?? e.key.title : e.key.title}').join(', ');

@@ -50,6 +50,9 @@ ThemeData lookOf(YfPalette p) {
   );
 }
 
+/// Over a video it is always dark, whatever the pages look like.
+final darkLook = lookOf(yfvp.dark);
+
 /// Sponsor parts on the timeline.
 const sponsorYellow = Color(0xFFFFC94A);
 

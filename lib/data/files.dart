@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../youtube/models.dart';
 
@@ -20,6 +21,19 @@ Video ownVideo(String path, {String? name}) {
     title: p.basenameWithoutExtension(n),
     file: path,
   );
+}
+
+/// Where a file lies now. An iPhone moves the folder of an app with every update, and the old path leads nowhere then.
+Future<String> stillAt(String path) async {
+  const mark = '/Documents/';
+  final i = path.indexOf(mark);
+  if (i < 0 || path.contains('://') || File(path).existsSync()) return path;
+  try {
+    final now = p.join((await getApplicationDocumentsDirectory()).path, path.substring(i + mark.length));
+    return File(now).existsSync() ? now : path;
+  } on Object {
+    return path;
+  }
 }
 
 /// The videos behind some paths: files, and what lies directly in folders, in the order a person would count them.
