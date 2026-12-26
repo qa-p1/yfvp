@@ -70,12 +70,23 @@ class Desk extends Device {
     if (_large case final r? when _seen(r)) {
       w.bounds = r.toNative();
     } else if (room != null) {
-      final s = Size(min(1320, room.width * 0.9), min(860, room.height * 0.9));
-      w.bounds = Rect.fromCenter(center: room.center, width: s.width, height: s.height).toNative();
+      w.bounds = _usual(room).toNative();
     }
     if (_wasLargest) w.maximize();
     // What the system does to a new window is not somebody moving it.
     Timer(const Duration(milliseconds: 800), () => _placed = true);
+  }
+
+  /// In the middle, for a window that never had a place of its own.
+  static Rect _usual(Rect? room) {
+    final r = room ?? const Rect.fromLTWH(0, 0, 1280, 720);
+    return Rect.fromCenter(center: r.center, width: min(1320, r.width * 0.9), height: min(860, r.height * 0.9));
+  }
+
+  /// How it stands before it changes. Nobody may have moved it yet, so nothing else has noted that.
+  void _measure(Window w) {
+    _wasLargest = w.isMaximized;
+    if (!_wasLargest) _large = w.bounds.toRect();
   }
 
   static Rect _area(native.Display d) => d.workArea.toRect();
@@ -163,6 +174,7 @@ class Desk extends Device {
   Future<void> setFull(bool on) async {
     final w = _w;
     if (w == null || w.isFullScreen == on || small.value) return;
+    if (on) _measure(w);
     w.isFullScreen = on;
   }
 
@@ -184,8 +196,7 @@ class Desk extends Device {
           }
           await Future<void>.delayed(Duration(milliseconds: Platform.isMacOS ? 700 : 150));
         } else {
-          _wasLargest = w.isMaximized;
-          if (!_wasLargest) _large = w.bounds.toRect();
+          _measure(w);
         }
         if (w.isMaximized) w.unmaximize();
         small.value = true;
@@ -213,7 +224,7 @@ class Desk extends Device {
           ..titleBarStyle = TitleBarStyle.normal
           ..isWindowControlButtonsVisible = true
           ..minimumSize = _least.toNative();
-        if (_large case final r?) w.bounds = r.toNative();
+        w.bounds = (_large ?? _usual(_room(w.bounds.toRect().center))).toNative();
         if (_wasLargest) w.maximize();
         small.value = false;
         w.focus();
