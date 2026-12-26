@@ -388,6 +388,28 @@ void main() {
     await stop(t);
   });
 
+  testWidgets('while the video fills the screen, nothing below it is drawn or moves', (t) async {
+    await start(t);
+    app.ctl.setFull(true);
+    await rest(t, 60);
+    expect(t.binding.transientCallbackCount, 0);
+    expect(find.byIcon(PhFill.house), findsNothing);
+    expect(find.byIcon(PhFill.house, skipOffstage: false), findsWidgets);
+    var built = 0;
+    debugOnRebuildDirtyWidget = (_, _) => built++;
+    for (var i = 0; i < 10; i++) {
+      e.at.value += 0.04;
+      await t.pump(const Duration(milliseconds: 40));
+    }
+    debugOnRebuildDirtyWidget = null;
+    expect(built, lessThan(60));
+    app.ctl.setFull(false);
+    app.ctl.show(false);
+    await rest(t);
+    expect(find.byIcon(PhFill.house), findsWidgets);
+    await stop(t);
+  });
+
   testWidgets('it fits on small screens and with large letters', (t) async {
     // The letters of a test are far wider than real ones.
     await t.runAsync(loadFonts);

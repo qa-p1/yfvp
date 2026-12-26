@@ -24,7 +24,7 @@ What changed in each version of yfvp, newest first.
 - **Playlists:** give them another name, and keep a whole one from YouTube, however long it is.
 - **Undo:** for a deleted download, a closed video and an emptied queue. Finished videos leave watch later with one tap.
 - **Wi-Fi only:** downloads can wait for it.
-- **Faster:** the app starts sooner, does less while a video plays, and large answers no longer make it stutter.
+- **Faster:** the app starts sooner, does less while a video plays and draws nothing that lies under it, and large answers no longer make it stutter.
 - **Android:** picture in picture, playing on with the screen off, buttons on the lock screen and headphones, and videos that other apps share.
 - **Computers:** a small window that stays above the others, media keys, real full screen, and files or addresses dropped on the window.
 - **One window:** opening yfvp a second time brings the first to the front, in the place and size it had.

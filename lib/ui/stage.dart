@@ -524,43 +524,39 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
                           duration: context.yfCalm ? Duration.zero : YfMotion.quick,
                           child: _Captions(raised: on),
                         ),
-                      IgnorePointer(
-                        ignoring: !on,
-                        child: AnimatedOpacity(
-                          opacity: on ? 1 : 0,
-                          duration: context.yfCalm ? Duration.zero : YfMotion.quick,
-                          // On its way from small to large there is no room for buttons yet.
-                          child: LayoutBuilder(
-                            builder: (_, c) => c.maxWidth < 260 || c.maxHeight < 150
-                                ? const SizedBox()
-                                : MediaQuery.withClampedTextScaling(
-                                    // Over a picture there is only so much room.
-                                    maxScaleFactor: 1.3,
-                                    child: _Controls(
-                                      wide: widget.wide || ctl.full,
-                                      onSmall: widget.onSmall,
-                                      onFull: widget.onFull,
-                                      touched: () {
-                                        _later();
-                                        return !_spent;
-                                      },
-                                      onLine: () => _onLine = true,
-                                      // While it still grows there is no room for the edges of the screen.
-                                      low: c.maxHeight < 300,
-                                      narrow: c.maxWidth < 310,
-                                      pulling: _to != null,
-                                      beside: _lastBeside,
-                                      preview: (t) {
-                                        if (t != null) _chapterTick(_to, t);
-                                        setState(() {
-                                          _to = t;
-                                          _onBar = t != null;
-                                        });
-                                        _later();
-                                      },
-                                    ),
+                      _Fading(
+                        on: on,
+                        // On its way from small to large there is no room for buttons yet.
+                        child: LayoutBuilder(
+                          builder: (_, c) => c.maxWidth < 260 || c.maxHeight < 150
+                              ? const SizedBox()
+                              : MediaQuery.withClampedTextScaling(
+                                  // Over a picture there is only so much room.
+                                  maxScaleFactor: 1.3,
+                                  child: _Controls(
+                                    wide: widget.wide || ctl.full,
+                                    onSmall: widget.onSmall,
+                                    onFull: widget.onFull,
+                                    touched: () {
+                                      _later();
+                                      return !_spent;
+                                    },
+                                    onLine: () => _onLine = true,
+                                    // While it still grows there is no room for the edges of the screen.
+                                    low: c.maxHeight < 300,
+                                    narrow: c.maxWidth < 310,
+                                    pulling: _to != null,
+                                    beside: _lastBeside,
+                                    preview: (t) {
+                                      if (t != null) _chapterTick(_to, t);
+                                      setState(() {
+                                        _to = t;
+                                        _onBar = t != null;
+                                      });
+                                      _later();
+                                    },
                                   ),
-                          ),
+                                ),
                         ),
                       ),
                       if (!on && !ctl.full) const Align(alignment: Alignment.bottomCenter, child: _ThinLine()),
@@ -599,6 +595,36 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
     ctl.setLevel(l);
     ctl.say('Sound ${(l * 100).round()}%');
   }
+}
+
+/// Comes and goes softly. Once it is gone it is really gone, and nothing in it is counted or drawn any more.
+class _Fading extends StatefulWidget {
+  const _Fading({required this.on, required this.child});
+  final bool on;
+  final Widget child;
+  @override
+  State<_Fading> createState() => _FadingState();
+}
+
+class _FadingState extends State<_Fading> {
+  late bool _gone = !widget.on;
+
+  @override
+  void didUpdateWidget(_Fading old) {
+    super.didUpdateWidget(old);
+    if (widget.on) _gone = false;
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: !widget.on,
+    child: AnimatedOpacity(
+      opacity: widget.on ? 1 : 0,
+      duration: context.yfCalm ? Duration.zero : YfMotion.quick,
+      onEnd: () => widget.on ? null : setState(() => _gone = true),
+      child: _gone ? const SizedBox.expand() : widget.child,
+    ),
+  );
 }
 
 /// How much the buttons below take away from the picture.
@@ -795,9 +821,12 @@ class _Controls extends StatelessWidget {
                         child: Tag(ctl.length - ctl.at < 25 ? 'Live' : 'Go to live', icon: PhFill.broadcast),
                       )
                     else
-                      ListenableBuilder(
-                        listenable: ctl.engine?.at ?? ctl,
-                        builder: (_, _) => YfPress(
+                      Picked<String>(
+                        of: ctl.engine?.at ?? ctl,
+                        pick: () => ctl.set.timeLeft
+                            ? '${clock(max(0, ctl.length - ctl.at))} left of ${clock(ctl.length)}'
+                            : '${clock(ctl.at)} of ${clock(ctl.length)}',
+                        builder: (_, time, _) => YfPress(
                           onTap: () {
                             if (touched()) ctl.lib.set((s) => s.timeLeft = !s.timeLeft);
                           },
@@ -806,12 +835,7 @@ class _Controls extends StatelessWidget {
                             constraints: const BoxConstraints(minHeight: 44),
                             child: Center(
                               widthFactor: 1,
-                              child: Text(
-                                ctl.set.timeLeft
-                                    ? '${clock(max(0, ctl.length - ctl.at))} left of ${clock(ctl.length)}'
-                                    : '${clock(ctl.at)} of ${clock(ctl.length)}',
-                                style: YfType.numberSmall.weight(600).copyWith(color: Colors.white),
-                              ),
+                              child: Text(time, style: YfType.numberSmall.weight(600).copyWith(color: Colors.white)),
                             ),
                           ),
                         ),
@@ -837,10 +861,11 @@ class _Controls extends StatelessWidget {
                                       spacing: 4,
                                       children: [
                                         Flexible(
-                                          child: ListenableBuilder(
-                                            listenable: ctl.engine?.at ?? ctl,
-                                            builder: (_, _) => Text(
-                                              ctl.chapter?.title ?? 'Chapters',
+                                          child: Picked<String>(
+                                            of: ctl.engine?.at ?? ctl,
+                                            pick: () => ctl.chapter?.title ?? 'Chapters',
+                                            builder: (_, name, _) => Text(
+                                              name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: YfType.caption.weight(600).copyWith(color: Colors.white),
@@ -894,12 +919,13 @@ class _Controls extends StatelessWidget {
                   children: [
                     if (ctl.full || wide)
                       // After five seconds it leads to the beginning, also when there is none before.
-                      ListenableBuilder(
-                        listenable: ctl.engine?.at ?? ctl,
-                        builder: (_, _) => _Round(
+                      Picked<bool>(
+                        of: ctl.engine?.at ?? ctl,
+                        pick: () => ctl.before.isNotEmpty || ctl.at >= 5,
+                        builder: (_, can, _) => _Round(
                           PhFill.skipBack,
                           'The one before',
-                          ctl.before.isEmpty && ctl.at < 5
+                          !can
                               ? null
                               : () {
                                   if (!touched()) return;
@@ -1141,10 +1167,10 @@ class _Captions extends StatelessWidget {
         ),
         child: Align(
           alignment: Alignment.bottomCenter,
-          child: ListenableBuilder(
-            listenable: ctl.engine?.at ?? ctl,
-            builder: (_, _) {
-              final l = lineAt(ctl.lines, ctl.at);
+          child: Picked<Line?>(
+            of: ctl.engine?.at ?? ctl,
+            pick: () => lineAt(ctl.lines, ctl.at),
+            builder: (_, l, _) {
               if (l == null) return const SizedBox();
               final style = YfType.strong.copyWith(
                 color: Colors.white,
@@ -1440,12 +1466,11 @@ class _Coming extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ListenableBuilder(
-                      listenable: ctl.engine?.at ?? ctl,
-                      builder: (_, _) => Text(
-                        'Next in ${max(1, (ctl.length - ctl.at).ceil())}',
-                        style: YfType.numberSmall.copyWith(color: const Color(0xFFA8AEB4)),
-                      ),
+                    Picked<int>(
+                      of: ctl.engine?.at ?? ctl,
+                      pick: () => max(1, (ctl.length - ctl.at).ceil()),
+                      builder: (_, left, _) =>
+                          Text('Next in $left', style: YfType.numberSmall.copyWith(color: const Color(0xFFA8AEB4))),
                     ),
                     Text(
                       app.rules.title(v),

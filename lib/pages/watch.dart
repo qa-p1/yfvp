@@ -730,10 +730,10 @@ class _PartsListState extends State<PartsList> {
           );
         }
         final r = rows[i - (most ? 1 : 0)];
-        return ListenableBuilder(
-          listenable: ctl.engine?.at ?? ctl,
-          builder: (context, child) {
-            final on = r.kind == null && ctl.chapter?.start == r.at;
+        return Picked<bool>(
+          of: ctl.engine?.at ?? ctl,
+          pick: () => r.kind == null && ctl.chapter?.start == r.at,
+          builder: (context, on, child) {
             return Semantics(
               selected: on,
               child: DecoratedBox(

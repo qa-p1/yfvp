@@ -104,6 +104,49 @@ class _PicState extends State<Pic> {
   }
 }
 
+/// Draws itself anew only when what [pick] says is another thing. The place in a video changes many times a second, and what
+/// is written about it once.
+class Picked<T> extends StatefulWidget {
+  const Picked({super.key, required this.of, required this.pick, required this.builder, this.child});
+  final Listenable of;
+  final T Function() pick;
+  final Widget Function(BuildContext context, T value, Widget? child) builder;
+  final Widget? child;
+  @override
+  State<Picked<T>> createState() => _PickedState<T>();
+}
+
+class _PickedState<T> extends State<Picked<T>> {
+  late T _now;
+
+  void _look() {
+    if (widget.pick() != _now) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.of.addListener(_look);
+  }
+
+  @override
+  void didUpdateWidget(Picked<T> old) {
+    super.didUpdateWidget(old);
+    if (identical(old.of, widget.of)) return;
+    old.of.removeListener(_look);
+    widget.of.addListener(_look);
+  }
+
+  @override
+  void dispose() {
+    widget.of.removeListener(_look);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _now = widget.pick(), widget.child);
+}
+
 /// The small picture from one place inside a video. Many of them lie in one large picture, so it is loaded once.
 class Still extends StatelessWidget {
   const Still(this.board, this.at, {super.key, required this.width});

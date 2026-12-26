@@ -520,14 +520,20 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                         child: wide
                             ? Row(
                                 children: [
-                                  ValueListenableBuilder(
-                                    valueListenable: app.tab,
-                                    builder: (_, tab, _) => _Side(tab: tab, onTab: _tab),
+                                  _Under(
+                                    of: Listenable.merge([_grow, _lift]),
+                                    covered: () => _whole,
+                                    child: ValueListenableBuilder(
+                                      valueListenable: app.tab,
+                                      builder: (_, tab, _) => _Side(tab: tab, onTab: _tab),
+                                    ),
                                   ),
-                                  Expanded(child: pages),
+                                  Expanded(
+                                    child: _Under(of: _open, covered: () => _page, child: pages),
+                                  ),
                                 ],
                               )
-                            : pages,
+                            : _Under(of: _open, covered: () => _page, child: pages),
                       ),
                       // What scrolls under the bar gets quieter, so that the bar stays easy to read.
                       if (!wide)
@@ -536,14 +542,18 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                           right: 0,
                           bottom: 0,
                           height: barBottom + 58 + (ctl.video != null ? 110 : 44),
-                          child: IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  stops: const [0, 0.55, 1],
-                                  colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: 0.82), p.bg],
+                          child: _Under(
+                            of: _open,
+                            covered: () => _page,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    stops: const [0, 0.55, 1],
+                                    colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: 0.82), p.bg],
+                                  ),
                                 ),
                               ),
                             ),
@@ -556,9 +566,13 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
                             left: 14,
                             right: 14,
                             bottom: barBottom - _open.value * 130,
-                            child: ValueListenableBuilder(
-                              valueListenable: app.tab,
-                              builder: (_, tab, _) => _Bar(tab: tab, onTab: _tab),
+                            child: _Under(
+                              of: _open,
+                              covered: () => _page,
+                              child: ValueListenableBuilder(
+                                valueListenable: app.tab,
+                                builder: (_, tab, _) => _Bar(tab: tab, onTab: _tab),
+                              ),
                             ),
                           ),
                         ),
@@ -596,6 +610,10 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
           },
           child: child,
         );
+
+  /// The page of the video lies over all others, or the video over everything. What is below is not seen then.
+  bool get _page => ctl.video != null && ctl.shown && _open.value >= 1;
+  bool get _whole => ctl.video != null && ctl.full && _grow.value >= 1 && _lift.value == 0 && !_turning;
 
   List<Widget> _player(BuildContext context, Size s, bool wide, EdgeInsets pad, double barBottom) {
     final p = context.yf, full = ctl.full, glow = ctl.set.glow && !ctl.video!.mine;
@@ -655,32 +673,36 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
             ),
           );
         },
-        child: ColoredBox(
-          color: p.bg,
-          child: Stack(
-            children: [
-              if (glow) const Positioned.fill(child: Glow()),
-              if (wide) ...[
-                Positioned(
-                  left: 0,
-                  right: side + 14,
-                  top: page.bottom,
-                  bottom: 0,
-                  child: Glow.through(context, on: glow, child: const WatchBody(only: true)),
-                ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: side,
-                  child: Glow.through(context, on: glow, child: const WatchBody(only: false)),
-                ),
-              ] else
-                Positioned.fill(
-                  top: page.bottom,
-                  child: Glow.through(context, on: glow, child: const WatchBody()),
-                ),
-            ],
+        child: _Under(
+          of: Listenable.merge([_grow, _lift]),
+          covered: () => _whole,
+          child: ColoredBox(
+            color: p.bg,
+            child: Stack(
+              children: [
+                if (glow) const Positioned.fill(child: Glow()),
+                if (wide) ...[
+                  Positioned(
+                    left: 0,
+                    right: side + 14,
+                    top: page.bottom,
+                    bottom: 0,
+                    child: Glow.through(context, on: glow, child: const WatchBody(only: true)),
+                  ),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: side,
+                    child: Glow.through(context, on: glow, child: const WatchBody(only: false)),
+                  ),
+                ] else
+                  Positioned.fill(
+                    top: page.bottom,
+                    child: Glow.through(context, on: glow, child: const WatchBody()),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -811,6 +833,26 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
   );
 }
 
+/// Something that lies wholly under something else now and then. It keeps its place and its state, but is not drawn and does not
+/// move while nobody can see it.
+class _Under extends StatelessWidget {
+  const _Under({required this.of, required this.covered, required this.child});
+  final Listenable of;
+  final bool Function() covered;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Picked<bool>(
+    of: of,
+    pick: covered,
+    builder: (_, on, child) => Offstage(
+      offstage: on,
+      child: TickerMode(enabled: !on, child: child!),
+    ),
+    child: child,
+  );
+}
+
 /// Shows that yfvp takes what is held over it.
 class _Drop extends StatelessWidget {
   const _Drop({required this.on, required this.child});
@@ -894,10 +936,12 @@ class _Mini extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: YfType.strong.copyWith(fontSize: 14, color: p.ink),
                           ),
-                          ListenableBuilder(
-                            listenable: ctl.engine?.at ?? ctl,
-                            builder: (_, _) => Text(
-                              ctl.failure?.say ?? (v.live ? 'Live' : '${clock(ctl.at)} of ${clock(ctl.length)}'),
+                          Picked<String>(
+                            of: ctl.engine?.at ?? ctl,
+                            pick: () =>
+                                ctl.failure?.say ?? (v.live ? 'Live' : '${clock(ctl.at)} of ${clock(ctl.length)}'),
+                            builder: (_, text, _) => Text(
+                              text,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: YfType.numberSmall.copyWith(color: p.inkSoft),
