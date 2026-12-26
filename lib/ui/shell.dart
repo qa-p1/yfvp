@@ -708,24 +708,28 @@ class _ShellState extends State<Shell> with TickerProviderStateMixin, WidgetsBin
             ),
           ),
         ),
-        child: _Mini(
-          onOpen: () => ctl.show(true),
-          onSide: (d) => setState(() => _away += d),
-          onSideEnd: (v) {
-            if (_away.abs() > bar.width * 0.35 || v.abs() > 900) {
-              ctl.close();
-            }
-            setState(() => _away = 0);
-          },
-          onUp: (d) => _open.value = (_open.value - d / (_h * 0.7)).clamp(0, 1),
-          onUpEnd: (v) {
-            if (v < -300 || _open.value > 0.25) {
-              ctl.show(true);
-              _settle(1);
-            } else {
-              _settle(0);
-            }
-          },
+        // The bar is as high as it is, so very large letters stop growing here.
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.3,
+          child: _Mini(
+            onOpen: () => ctl.show(true),
+            onSide: (d) => setState(() => _away += d),
+            onSideEnd: (v) {
+              if (_away.abs() > bar.width * 0.35 || v.abs() > 900) {
+                ctl.close();
+              }
+              setState(() => _away = 0);
+            },
+            onUp: (d) => _open.value = (_open.value - d / (_h * 0.7)).clamp(0, 1),
+            onUpEnd: (v) {
+              if (v < -300 || _open.value > 0.25) {
+                ctl.show(true);
+                _settle(1);
+              } else {
+                _settle(0);
+              }
+            },
+          ),
         ),
       ),
       AnimatedBuilder(

@@ -531,29 +531,34 @@ class _StageState extends State<Stage> with TickerProviderStateMixin {
                           duration: context.yfCalm ? Duration.zero : YfMotion.quick,
                           // On its way from small to large there is no room for buttons yet.
                           child: LayoutBuilder(
-                            builder: (_, c) => c.maxWidth < 300
+                            builder: (_, c) => c.maxWidth < 260 || c.maxHeight < 150
                                 ? const SizedBox()
-                                : _Controls(
-                                    wide: widget.wide || ctl.full,
-                                    onSmall: widget.onSmall,
-                                    onFull: widget.onFull,
-                                    touched: () {
-                                      _later();
-                                      return !_spent;
-                                    },
-                                    onLine: () => _onLine = true,
-                                    // While it still grows there is no room for the edges of the screen.
-                                    low: c.maxHeight < 300,
-                                    pulling: _to != null,
-                                    beside: _lastBeside,
-                                    preview: (t) {
-                                      if (t != null) _chapterTick(_to, t);
-                                      setState(() {
-                                        _to = t;
-                                        _onBar = t != null;
-                                      });
-                                      _later();
-                                    },
+                                : MediaQuery.withClampedTextScaling(
+                                    // Over a picture there is only so much room.
+                                    maxScaleFactor: 1.3,
+                                    child: _Controls(
+                                      wide: widget.wide || ctl.full,
+                                      onSmall: widget.onSmall,
+                                      onFull: widget.onFull,
+                                      touched: () {
+                                        _later();
+                                        return !_spent;
+                                      },
+                                      onLine: () => _onLine = true,
+                                      // While it still grows there is no room for the edges of the screen.
+                                      low: c.maxHeight < 300,
+                                      narrow: c.maxWidth < 310,
+                                      pulling: _to != null,
+                                      beside: _lastBeside,
+                                      preview: (t) {
+                                        if (t != null) _chapterTick(_to, t);
+                                        setState(() {
+                                          _to = t;
+                                          _onBar = t != null;
+                                        });
+                                        _later();
+                                      },
+                                    ),
                                   ),
                           ),
                         ),
@@ -683,6 +688,7 @@ class _Controls extends StatelessWidget {
     required this.pulling,
     required this.beside,
     required this.low,
+    required this.narrow,
   });
   final bool wide;
 
@@ -690,6 +696,9 @@ class _Controls extends StatelessWidget {
   final bool pulling;
 
   final bool low;
+
+  /// Something stands beside the video on a small screen. What is seldom needed waits until it is gone.
+  final bool narrow;
 
   /// What opens beside the video.
   final Beside Function() beside;
@@ -749,17 +758,19 @@ class _Controls extends StatelessWidget {
                               )
                             : const SizedBox(),
                       ),
-                      b(Ph.pictureInPicture, 'Small window over other apps', () async {
-                        if (!await (ctl.engine?.canSmall() ?? Future.value(false))) {
-                          ctl.say('This device has no small window.');
-                          return;
-                        }
-                        await ctl.engine?.setSmall(true);
-                      }),
-                      b(Ph.screencast, 'Send to a TV', () async {
-                        if (!await (ctl.engine?.tv() ?? Future.value(false)))
-                          ctl.say('No TV can be reached from here.');
-                      }),
+                      if (!narrow)
+                        b(Ph.pictureInPicture, 'Small window over other apps', () async {
+                          if (!await (ctl.engine?.canSmall() ?? Future.value(false))) {
+                            ctl.say('This device has no small window.');
+                            return;
+                          }
+                          await ctl.engine?.setSmall(true);
+                        }),
+                      if (!narrow)
+                        b(Ph.screencast, 'Send to a TV', () async {
+                          if (!await (ctl.engine?.tv() ?? Future.value(false)))
+                            ctl.say('No TV can be reached from here.');
+                        }),
                       b(
                         ctl.captionsOn ? PhFill.closedCaptioning : Ph.closedCaptioning,
                         'Captions',
@@ -807,7 +818,7 @@ class _Controls extends StatelessWidget {
                       ),
                     const SizedBox(width: 4),
                     Expanded(
-                      child: ctl.chapters.isEmpty
+                      child: ctl.chapters.isEmpty || narrow
                           ? const SizedBox()
                           : Align(
                               alignment: Alignment.centerLeft,
@@ -844,7 +855,7 @@ class _Controls extends StatelessWidget {
                               ),
                             ),
                     ),
-                    if (ctl.speed != 1)
+                    if (ctl.speed != 1 && !narrow)
                       YfPress(onTap: () => showPlayerSheet(context), radius: 8, child: Tag(_StageState._x(ctl.speed))),
                     if (ctl.full)
                       b(

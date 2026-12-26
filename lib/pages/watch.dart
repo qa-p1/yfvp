@@ -765,8 +765,9 @@ class _PartsListState extends State<PartsList> {
                             color: r.kind == null ? p.ink : p.inkSoft,
                           ),
                         ),
-                        Row(
+                        Wrap(
                           spacing: 7,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (r.kind != null)
                               Container(

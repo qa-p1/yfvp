@@ -387,4 +387,36 @@ void main() {
     expect(find.text('8:20 left of 10:00'), findsOneWidget);
     await stop(t);
   });
+
+  testWidgets('it fits on small screens and with large letters', (t) async {
+    // The letters of a test are far wider than real ones.
+    await t.runAsync(loadFonts);
+    for (final (size, letters) in [
+      (const Size(568, 320), 1.0),
+      (const Size(568, 320), 1.6),
+      (const Size(320, 568), 1.6),
+      (const Size(1180, 820), 1.0),
+    ]) {
+      t.platformDispatcher.textScaleFactorTestValue = letters;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await start(t, size: size);
+      app.ctl.lines = [for (var i = 0; i < 40; i++) Line(i * 2, i * 2 + 2, 'What is said in line $i')];
+      app.lib.queue.add(const Video(id: 'other000009', title: 'What comes after this one', seconds: 500));
+      app.ctl.setFull(true);
+      await rest(t);
+      expect(t.takeException(), isNull, reason: '$size $letters whole');
+      for (final b in Beside.values) {
+        app.ctl.lookAt(b);
+        await rest(t, 6);
+        await wake(t);
+        expect(t.takeException(), isNull, reason: '$size $letters $b');
+      }
+      e.playing.value = true;
+      e.at.value = 595;
+      await rest(t, 3);
+      expect(find.textContaining('Next in'), findsOneWidget);
+      expect(t.takeException(), isNull, reason: '$size $letters coming');
+      await stop(t);
+    }
+  });
 }

@@ -49,7 +49,7 @@ class Glow extends StatefulWidget {
 
 class _GlowState extends State<Glow> with SingleTickerProviderStateMixin {
   late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600));
-  late final Ctl ctl = context.app.ctl;
+  late final Ctl ctl;
   ui.Image? _old, _now;
   (String, int, int)? _of;
   String? _sheetOf;
@@ -64,6 +64,8 @@ class _GlowState extends State<Glow> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    // At once: it can be gone again before it began, and then there is nobody to ask any more.
+    ctl = context.app.ctl;
     // On an iPhone the picture still flies while the screen turns, and what stands behind it is not seen yet.
     if (widget.whole) {
       _soon = Timer(const Duration(milliseconds: 500), _begin);

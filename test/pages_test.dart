@@ -206,6 +206,19 @@ void main() {
       await stop(t);
     });
 
+    testWidgets('may go again before it has begun', (t) async {
+      await start(t, size: const Size(844, 390));
+      await app.ctl.open(video(1));
+      await rest(t);
+      app.ctl.setFull(true);
+      await rest(t, 3);
+      expect(whole, findsOneWidget);
+      app.ctl.setFull(false);
+      await rest(t);
+      expect(whole, findsNothing);
+      await stop(t);
+    });
+
     testWidgets('is not there when the video fills the screen', (t) async {
       await full(t, const Size(960, 540));
       expect(whole, findsNothing);
